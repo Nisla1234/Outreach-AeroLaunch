@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import {
   analyzeSchoolImport,
   buildSchoolsWorkbookBuffer,
+  outreachToCsv,
   parseCsvRows,
   parseSpreadsheetBytes,
   sanitizeSpreadsheetCell,
   schoolsToCsv,
 } from './importExport';
-import type { School } from '../types/domain';
+import type { OutreachRecord, School } from '../types/domain';
 
 function makeExistingSchool(overrides: Partial<School> = {}): School {
   return {
@@ -30,6 +31,7 @@ function makeExistingSchool(overrides: Partial<School> = {}): School {
     phone: '',
     priority: 'HIGH',
     civilianCheck: 'Pending',
+    civilianCheckNote: '',
     verificationStatus: 'Unconfirmed',
     sourceLink: '',
     lastCheckedDate: '',
@@ -37,6 +39,8 @@ function makeExistingSchool(overrides: Partial<School> = {}): School {
     checkedByEmail: '',
     owner: '',
     ownerEmail: '',
+    dueDate: '',
+    nextAction: '',
     createdByUid: 'u1',
     createdByEmail: 'a@b.com',
     createdByName: 'A',
@@ -94,4 +98,38 @@ test('Excel xlsx export and parse roundtrip works cleanly', () => {
   assert.equal(parsed.length, 1);
   assert.equal(parsed[0]['Name'], 'SIA TRITECH');
   assert.equal(parsed[0]['Country'], 'Latvia');
+});
+
+test('outreachToCsv exports Sent Before Civilian Check and override reason', () => {
+  const rec: OutreachRecord = {
+    id: 'o1',
+    schoolId: 's1',
+    schoolName: 'SIA TRITECH',
+    schoolCountry: 'Latvia',
+    owner: 'Alice',
+    ownerEmail: 'alice',
+    sentBy: 'Alice',
+    sentByEmail: 'alice',
+    dateSent: '2026-12-01',
+    sentTo: 'info@tritech.aero',
+    subject: 'Partnership inquiry',
+    followUpDate: '2026-12-08',
+    replyReceived: 'No',
+    replyDate: '',
+    replySummary: '',
+    meetingDate: '',
+    nextAction: '',
+    sentBeforeCivilianCheck: true,
+    civilianOverrideReason: 'Sent prior to tracker onboarding',
+    sentByUid: 'u1',
+  };
+  const csv = outreachToCsv([rec]);
+  const rows = parseCsvRows(csv);
+  assert.equal(rows.length, 2);
+  const headerIdx = rows[0].indexOf('Sent Before Civilian Check');
+  const reasonIdx = rows[0].indexOf('Civilian Override Reason');
+  assert.ok(headerIdx >= 0);
+  assert.ok(reasonIdx >= 0);
+  assert.equal(rows[1][headerIdx], 'Yes');
+  assert.equal(rows[1][reasonIdx], 'Sent prior to tracker onboarding');
 });

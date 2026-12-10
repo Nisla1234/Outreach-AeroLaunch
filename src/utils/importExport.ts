@@ -45,11 +45,14 @@ export const SCHOOL_EXPORT_HEADERS = [
   'Phone',
   'Priority',
   'Civilian Check',
+  'Civilian Check Note',
   'Verification Status',
   'Source Link',
   'Last Checked Date',
   'Checked By',
-  'Owner',
+  'Assigned To',
+  'Due Date',
+  'Next Action',
 ] as const;
 
 export function schoolToExportRow(school: School): string[] {
@@ -71,11 +74,14 @@ export function schoolToExportRow(school: School): string[] {
     school.phone,
     school.priority,
     school.civilianCheck,
+    school.civilianCheckNote,
     school.verificationStatus,
     school.sourceLink,
     school.lastCheckedDate,
     school.checkedBy,
     school.owner,
+    school.dueDate,
+    school.nextAction,
   ];
 }
 
@@ -102,6 +108,8 @@ export const OUTREACH_EXPORT_HEADERS = [
   'Reply Summary',
   'Meeting Date',
   'Next Action',
+  'Sent Before Civilian Check',
+  'Civilian Override Reason',
 ] as const;
 
 export function outreachToCsv(records: OutreachRecord[]): string {
@@ -123,6 +131,8 @@ export function outreachToCsv(records: OutreachRecord[]): string {
         r.replySummary,
         r.meetingDate,
         r.nextAction,
+        r.sentBeforeCivilianCheck ? 'Yes' : 'No',
+        r.civilianOverrideReason ?? '',
       ]
         .map(escapeCsvField)
         .join(',')
@@ -161,6 +171,8 @@ export function buildOutreachWorkbookBuffer(records: OutreachRecord[]): ArrayBuf
         r.replySummary,
         r.meetingDate,
         r.nextAction,
+        r.sentBeforeCivilianCheck ? 'Yes' : 'No',
+        r.civilianOverrideReason ?? '',
       ].map(sanitizeSpreadsheetCell)
     ),
   ];
@@ -403,13 +415,16 @@ export function analyzeSchoolImport(
       phone: pickCol(row, ['phone', 'telephone']).slice(0, 80),
       priority: normalizePriority(pickCol(row, ['priority'])),
       civilianCheck: normalizeCivilianCheck(pickCol(row, ['civiliancheck', 'civilian'])),
+      civilianCheckNote: pickCol(row, ['civilianchecknote', 'civiliannote']).slice(0, 500),
       verificationStatus: normalizeVerification(pickCol(row, ['verificationstatus', 'verification'])),
       sourceLink: pickCol(row, ['sourcelink', 'source']).slice(0, 500),
       lastCheckedDate: pickCol(row, ['lastcheckeddate', 'lastchecked']).slice(0, 40),
       checkedBy: pickCol(row, ['checkedby']).slice(0, 120),
       checkedByEmail: '',
-      owner: pickCol(row, ['owner']).slice(0, 120),
+      owner: pickCol(row, ['assignedto', 'owner']).slice(0, 120),
       ownerEmail: '',
+      dueDate: pickCol(row, ['duedate']).slice(0, 10),
+      nextAction: pickCol(row, ['nextaction']).slice(0, 500),
     };
 
     const nameKey = normalizeSchoolNameKey(incoming.name, incoming.country);

@@ -60,11 +60,16 @@ export function SchoolFormModal({
   const [civilianCheck, setCivilianCheck] = useState<CivilianCheck>(
     initialSchool?.civilianCheck ?? 'Pending'
   );
+  const [civilianCheckNote, setCivilianCheckNote] = useState(
+    initialSchool?.civilianCheckNote ?? ''
+  );
   const [verificationStatus, setVerificationStatus] = useState<VerificationStatus>(
     initialSchool?.verificationStatus ?? 'Unconfirmed'
   );
   const [sourceLink, setSourceLink] = useState(initialSchool?.sourceLink ?? '');
   const [ownerEmail, setOwnerEmail] = useState(initialSchool?.ownerEmail ?? '');
+  const [dueDate, setDueDate] = useState(initialSchool?.dueDate ?? '');
+  const [nextAction, setNextAction] = useState(initialSchool?.nextAction ?? '');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -127,13 +132,16 @@ export function SchoolFormModal({
         phone: phone.trim(),
         priority,
         civilianCheck,
+        civilianCheckNote: civilianCheckNote.trim(),
         verificationStatus,
         sourceLink: sourceLink.trim(),
         lastCheckedDate: initialSchool?.lastCheckedDate ?? '',
         checkedBy: initialSchool?.checkedBy ?? '',
         checkedByEmail: initialSchool?.checkedByEmail ?? '',
-        owner: matchedMember ? matchedMember.displayName : initialSchool?.owner ?? '',
+        owner: matchedMember ? matchedMember.displayName : '',
         ownerEmail: matchedMember ? matchedMember.username : '',
+        dueDate,
+        nextAction: nextAction.trim(),
       });
       onClose();
     } catch (err) {
@@ -245,7 +253,7 @@ export function SchoolFormModal({
             </label>
 
             <label className="block space-y-1">
-              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">Owner</span>
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">Assigned To</span>
               <select
                 value={ownerEmail}
                 onChange={(e) => setOwnerEmail(e.target.value)}
@@ -256,10 +264,42 @@ export function SchoolFormModal({
                   .filter((m) => m.active)
                   .map((m) => (
                     <option key={m.id} value={m.username}>
-                      {m.displayName} (@{m.username})
+                      {m.displayName}
                     </option>
                   ))}
               </select>
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">Due Date</span>
+              <input
+                type="date"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono-tabular"
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">Next Action</span>
+              <input
+                type="text"
+                value={nextAction}
+                onChange={(e) => setNextAction(e.target.value)}
+                placeholder="e.g. Check Part-147 PDF & email admissions"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              />
+            </label>
+
+            <label className="block space-y-1 sm:col-span-2">
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">Civilian Check Note</span>
+              <input
+                type="text"
+                value={civilianCheckNote}
+                onChange={(e) => setCivilianCheckNote(e.target.value)}
+                placeholder="e.g. Confirmed EASA Part-147 civil FTO/MTO on official registry"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              />
             </label>
           </div>
 

@@ -268,6 +268,7 @@ export const SEED_SCHOOLS: SchoolInput[] = RAW_SEED_ENTRIES.map((entry) => ({
   phone: '',
   priority: entry.priority,
   civilianCheck: 'Pending',
+  civilianCheckNote: '',
   verificationStatus: 'Unconfirmed',
   sourceLink: entry.sourceLink ?? entry.websiteLink ?? '',
   lastCheckedDate: '',
@@ -275,4 +276,6 @@ export const SEED_SCHOOLS: SchoolInput[] = RAW_SEED_ENTRIES.map((entry) => ({
   checkedByEmail: '',
   owner: '',
   ownerEmail: '',
+  dueDate: '',
+  nextAction: '',
 }));

@@ -31,6 +31,7 @@ import {
   type School,
   type SchoolInput,
   type SchoolNote,
+  type TeamMember,
   type TriState,
   type VerificationStatus,
 } from './src/types/domain.ts';
@@ -40,6 +41,7 @@ dotenv.config();
 
 const PORT = Number(process.env.PORT) || 3000;
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const SESSION_COOKIE_NAME = 'aero_session';
 
 interface AuthenticatedRequest extends Request {
   currentMember?: StoredMember;
@@ -50,6 +52,78 @@ const VALID_CIVILIAN = new Set<CivilianCheck>(['Pending', 'Cleared', 'Excluded']
 const VALID_VERIFICATION = new Set<VerificationStatus>(['Unconfirmed', 'Needs Review', 'Verified']);
 const VALID_TRISTATE = new Set<TriState>(['Yes', 'No', 'Unconfirmed']);
 const VALID_CATEGORIES = new Set<string>(PART_147_CATEGORIES);
+
+function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!cookieHeader) return result;
+  for (const part of cookieHeader.split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = part.slice(0, eqIdx).trim();
+    const val = part.slice(eqIdx + 1).trim();
+    if (key) {
+      try {
+        result[key] = decodeURIComponent(val);
+      } catch {
+        result[key] = val;
+      }
+    }
+  }
+  return result;
+}
+
+function isHttpsRequest(req: Request): boolean {
+  const forwardedProto = String(req.headers['x-forwarded-proto'] ?? '').split(',')[0].trim().toLowerCase();
+  return req.secure || forwardedProto === 'https';
+}
+
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'Max-Age=86400',
+  ];
+  if (isHttpsRequest(req)) {
+    attrs.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    attrs.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'Max-Age=0',
+  ];
+  if (isHttpsRequest(req)) {
+    attrs.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    attrs.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
+function hasValidCsrfOriginOrHeader(req: Request): boolean {
+  const customHeader = String(req.headers['x-requested-with'] ?? '').trim();
+  if (customHeader === 'AeroLaunchTracker') return true;
+
+  const originHeader = String(req.headers.origin ?? '').trim();
+  if (!originHeader) return false;
+  try {
+    const originHost = new URL(originHeader).host.toLowerCase();
+    const expectedHost = String(req.headers['x-forwarded-host'] ?? req.headers.host ?? '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    return Boolean(expectedHost && originHost === expectedHost);
+  } catch {
+    return false;
+  }
+}
 
 function getDefaultUsername(): string {
   return (process.env.TEAM_USERNAME || DEFAULT_ADMIN_USERNAME).trim() || DEFAULT_ADMIN_USERNAME;
@@ -91,6 +165,7 @@ function normalizeSchoolInput(raw: Partial<SchoolInput>): SchoolInput | { error:
   const civilianCheck = VALID_CIVILIAN.has(raw.civilianCheck as CivilianCheck)
     ? (raw.civilianCheck as CivilianCheck)
     : 'Pending';
+  const civilianCheckNote = String(raw.civilianCheckNote ?? '').trim().slice(0, 500);
   const verificationStatus = VALID_VERIFICATION.has(raw.verificationStatus as VerificationStatus)
     ? (raw.verificationStatus as VerificationStatus)
     : 'Unconfirmed';
@@ -100,6 +175,12 @@ function normalizeSchoolInput(raw: Partial<SchoolInput>): SchoolInput | { error:
   const internationalStudents = VALID_TRISTATE.has(raw.internationalStudents as TriState)
     ? (raw.internationalStudents as TriState)
     : 'Unconfirmed';
+
+  const dueDate = String(raw.dueDate ?? '').trim().slice(0, 10);
+  if (dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+    return { error: 'Due date must be a valid YYYY-MM-DD date.' };
+  }
+  const nextAction = String(raw.nextAction ?? '').trim().slice(0, 500);
 
   return {
     name,
@@ -119,6 +200,7 @@ function normalizeSchoolInput(raw: Partial<SchoolInput>): SchoolInput | { error:
     phone: String(raw.phone ?? '').trim().slice(0, 80),
     priority,
     civilianCheck,
+    civilianCheckNote,
     verificationStatus,
     sourceLink,
     lastCheckedDate: String(raw.lastCheckedDate ?? '').trim().slice(0, 40),
@@ -126,6 +208,8 @@ function normalizeSchoolInput(raw: Partial<SchoolInput>): SchoolInput | { error:
     checkedByEmail: String(raw.checkedByEmail ?? '').trim().slice(0, 128),
     owner: String(raw.owner ?? '').trim().slice(0, 120),
     ownerEmail: String(raw.ownerEmail ?? '').trim().slice(0, 128),
+    dueDate,
+    nextAction,
   };
 }
 
@@ -164,14 +248,24 @@ function appendAuditLog(
 async function startServer() {
   const db = loadDatabase();
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '2mb' }));
 
   const requireAuth = (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     const authHeader = req.headers.authorization ?? '';
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const cookies = parseCookies(req.headers.cookie);
+    const cookieToken = cookies[SESSION_COOKIE_NAME] || '';
+    const token = bearerToken || cookieToken;
     if (!token) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
+    }
+    if (!bearerToken && cookieToken && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase())) {
+      if (!hasValidCsrfOriginOrHeader(req)) {
+        res.status(403).json({ error: 'Invalid request origin.' });
+        return;
+      }
     }
     const payload = verifySessionToken(token, SESSION_SECRET);
     if (!payload) {
@@ -198,11 +292,26 @@ async function startServer() {
   };
 
   // Auth routes
-  app.get('/api/auth/status', (_req, res) => {
+  app.get('/api/auth/status', (req, res) => {
     const needsInitialSetup = !isEnvPasswordConfigured() && db.members.length === 0;
+    let member: TeamMember | null = null;
+    const cookies = parseCookies(req.headers.cookie);
+    const cookieToken = cookies[SESSION_COOKIE_NAME] || '';
+    if (cookieToken) {
+      const payload = verifySessionToken(cookieToken, SESSION_SECRET);
+      if (payload) {
+        const found = db.members.find(
+          (m) => m.username.toLowerCase() === payload.username.toLowerCase() && m.active
+        );
+        if (found) {
+          member = sanitizeMemberForClient(found);
+        }
+      }
+    }
     res.json({
       needsInitialSetup,
       defaultUsername: getDefaultUsername(),
+      member,
     });
   });
 
@@ -254,13 +363,14 @@ async function startServer() {
       { username: adminMember.username, role: adminMember.role },
       SESSION_SECRET
     );
+    setSessionCookie(req, res, token);
     res.status(201).json({ token, member: sanitizeMemberForClient(adminMember) });
   });
 
   app.post('/api/auth/login', (req, res) => {
-    const username = String(req.body?.username ?? '').trim();
+    const identifier = String(req.body?.username ?? '').trim();
     const password = String(req.body?.password ?? '');
-    if (!username || !password) {
+    if (!identifier || !password) {
       res.status(400).json({ error: 'Username and password are required.' });
       return;
     }
@@ -268,7 +378,7 @@ async function startServer() {
     const defaultUser = getDefaultUsername();
     if (
       isEnvPasswordConfigured() &&
-      username.toLowerCase() === defaultUser.toLowerCase() &&
+      identifier.toLowerCase() === defaultUser.toLowerCase() &&
       safeEqualStrings(password, process.env.TEAM_PASSWORD!)
     ) {
       let admin = db.members.find((m) => m.username.toLowerCase() === defaultUser.toLowerCase());
@@ -290,11 +400,15 @@ async function startServer() {
         saveDatabase(db);
       }
       const token = signSessionToken({ username: admin.username, role: admin.role }, SESSION_SECRET);
+      setSessionCookie(req, res, token);
       res.json({ token, member: sanitizeMemberForClient(admin) });
       return;
     }
 
-    const member = db.members.find((m) => m.username.toLowerCase() === username.toLowerCase());
+    const lowerId = identifier.toLowerCase();
+    const member = db.members.find(
+      (m) => m.username.toLowerCase() === lowerId || (m.email && m.email.toLowerCase() === lowerId)
+    );
     if (!member || !member.passwordHash || !verifyPassword(password, member.passwordHash)) {
       res.status(401).json({ error: 'Invalid username or password.' });
       return;
@@ -305,7 +419,13 @@ async function startServer() {
     }
 
     const token = signSessionToken({ username: member.username, role: member.role }, SESSION_SECRET);
+    setSessionCookie(req, res, token);
     res.json({ token, member: sanitizeMemberForClient(member) });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    clearSessionCookie(req, res);
+    res.json({ ok: true });
   });
 
   app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res) => {
@@ -365,13 +485,29 @@ async function startServer() {
       res.status(404).json({ error: 'School not found.' });
       return;
     }
-    const parsed = normalizeSchoolInput(req.body ?? {});
+    const prev = db.schools[idx];
+    const body = (req.body ?? {}) as Partial<SchoolInput>;
+    const merged: Partial<SchoolInput> = {
+      ...prev,
+      ...body,
+    };
+    if (typeof body.ownerEmail === 'string' && body.owner === undefined) {
+      const matched = db.members.find(
+        (m) => m.username.toLowerCase() === body.ownerEmail!.trim().toLowerCase()
+          || (m.email && m.email.toLowerCase() === body.ownerEmail!.trim().toLowerCase())
+      );
+      merged.owner = matched ? matched.displayName : '';
+      if (matched) {
+        merged.ownerEmail = matched.username;
+      }
+    }
+
+    const parsed = normalizeSchoolInput(merged);
     if ('error' in parsed) {
       res.status(400).json({ error: parsed.error });
       return;
     }
 
-    const prev = db.schools[idx];
     const diffs = computeSchoolDiffs(prev, parsed);
     if (diffs.length === 0) {
       res.json({ school: prev });
@@ -550,13 +686,27 @@ async function startServer() {
       res.status(404).json({ error: 'School not found.' });
       return;
     }
-    if (school.civilianCheck !== 'Cleared') {
-      res.status(400).json({ error: 'Blocked: Civilian check must be Cleared before emailing.' });
-      return;
-    }
-    if (school.priority === 'HOLD' || school.priority === 'EXISTING PARTNER') {
-      res.status(400).json({ error: `Blocked: Priority is ${school.priority}.` });
-      return;
+
+    const actor = req.currentMember!;
+    const isBlockedByCheck = school.civilianCheck !== 'Cleared';
+    const isBlockedByPriority =
+      school.priority === 'HOLD' || school.priority === 'EXISTING PARTNER';
+    const wantsOverride = req.body?.sentBeforeCivilianCheck === true;
+    const overrideReason = String(req.body?.civilianOverrideReason ?? '').trim().slice(0, 500);
+
+    if (isBlockedByCheck || isBlockedByPriority) {
+      if (actor.role === 'Admin' && wantsOverride) {
+        if (!overrideReason) {
+          res.status(400).json({ error: 'A reason is required to record an email sent before the civilian check.' });
+          return;
+        }
+      } else {
+        const blockMsg = isBlockedByCheck
+          ? 'Blocked: Civilian check must be Cleared before emailing.'
+          : `Blocked: Priority is ${school.priority}.`;
+        res.status(400).json({ error: blockMsg });
+        return;
+      }
     }
 
     const sentTo = String(req.body?.sentTo ?? '').trim().slice(0, 200);
@@ -568,17 +718,19 @@ async function startServer() {
       return;
     }
 
-    const actor = req.currentMember!;
+    const sentByName = (String(req.body?.sentBy ?? '').trim() || actor.displayName).slice(0, 120);
+    const sentByEmail = (String(req.body?.sentByEmail ?? '').trim() || actor.username).slice(0, 128);
+    const isOverrideRecorded = (isBlockedByCheck || isBlockedByPriority) && actor.role === 'Admin' && wantsOverride;
     const now = new Date().toISOString();
     const rec: OutreachRecord = {
       id: makeId('out'),
       schoolId: school.id,
       schoolName: school.name,
       schoolCountry: school.country,
-      owner: (String(req.body?.owner ?? '').trim() || actor.displayName).slice(0, 120),
-      ownerEmail: (String(req.body?.ownerEmail ?? '').trim() || actor.username).slice(0, 128),
-      sentBy: actor.displayName,
-      sentByEmail: actor.username,
+      owner: (String(req.body?.owner ?? '').trim() || school.owner || sentByName).slice(0, 120),
+      ownerEmail: (String(req.body?.ownerEmail ?? '').trim() || school.ownerEmail || actor.username).slice(0, 128),
+      sentBy: sentByName,
+      sentByEmail,
       sentByUid: actor.username,
       dateSent,
       sentTo,
@@ -589,6 +741,8 @@ async function startServer() {
       replySummary: '',
       meetingDate: '',
       nextAction: String(req.body?.nextAction ?? '').trim().slice(0, 500),
+      sentBeforeCivilianCheck: isOverrideRecorded,
+      civilianOverrideReason: isOverrideRecorded ? overrideReason : '',
       createdAt: now,
       updatedAt: now,
     };
@@ -600,8 +754,14 @@ async function startServer() {
       entityName: school.name,
       schoolId: school.id,
       action: 'logged_email',
-      summary: `Logged outreach email to ${sentTo} (follow-up ${followUpDate})`,
-      changes: [`Subject: ${subject.slice(0, 120)}`, `Date Sent: ${dateSent}`],
+      summary: isOverrideRecorded
+        ? `Logged outreach email sent before civilian check to ${sentTo} (follow-up ${followUpDate})`
+        : `Logged outreach email to ${sentTo} (follow-up ${followUpDate})`,
+      changes: [
+        `Subject: ${subject.slice(0, 120)}`,
+        `Date Sent: ${dateSent}`,
+        ...(isOverrideRecorded ? [`Sent before civilian check — Reason: ${overrideReason}`] : []),
+      ],
       actor,
     });
     saveDatabase(db);
@@ -750,21 +910,43 @@ async function startServer() {
 
   // Team Members (Admin only)
   app.post('/api/members', requireAuth, requireAdmin, (req: AuthenticatedRequest, res) => {
-    const username = String(req.body?.username ?? '').trim();
-    const displayName = String(req.body?.displayName ?? username).trim() || username;
+    const displayName = String(req.body?.displayName ?? '').trim().slice(0, 120);
+    const email = String(req.body?.email ?? '').trim().toLowerCase().slice(0, 128);
+    const rawUsername = String(req.body?.username ?? '').trim();
+    const derivedFromEmail = email ? email.replace(/[^a-zA-Z0-9._@-]/g, '') : '';
+    const derivedFromName = displayName.toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.+|\.+$/g, '');
+    const username = (rawUsername || derivedFromEmail || derivedFromName).slice(0, 64);
     const password = String(req.body?.password ?? '');
     const role: MemberRole = req.body?.role === 'Admin' ? 'Admin' : 'Member';
 
+    if (!displayName) {
+      res.status(400).json({ error: 'Member name is required.' });
+      return;
+    }
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+    if (!email && !rawUsername) {
+      res.status(400).json({ error: 'Email or username is required.' });
+      return;
+    }
     if (!/^[a-zA-Z0-9._@-]{2,64}$/.test(username)) {
-      res.status(400).json({ error: 'Username must be 2–64 characters (letters, numbers, . _ @ -).' });
+      res.status(400).json({ error: 'Username/identifier must be 2–64 valid characters.' });
       return;
     }
-    if (password.length < 4 || password.length > 128) {
-      res.status(400).json({ error: 'Initial password must be between 4 and 128 characters.' });
+    if (password && (password.length < 4 || password.length > 128)) {
+      res.status(400).json({ error: 'Password must be between 4 and 128 characters if provided.' });
       return;
     }
-    if (db.members.some((m) => m.username.toLowerCase() === username.toLowerCase())) {
-      res.status(409).json({ error: 'Username already exists.' });
+    if (
+      db.members.some(
+        (m) =>
+          m.username.toLowerCase() === username.toLowerCase() ||
+          (email && m.email && m.email.toLowerCase() === email)
+      )
+    ) {
+      res.status(409).json({ error: 'A team member with this email or username already exists.' });
       return;
     }
 
@@ -773,12 +955,12 @@ async function startServer() {
     const member: StoredMember = {
       id: username.toLowerCase(),
       username,
-      email: String(req.body?.email ?? '').trim().slice(0, 128),
-      displayName: displayName.slice(0, 120),
+      email,
+      displayName,
       role,
       active: true,
       addedBy: actor.username,
-      passwordHash: hashPassword(password),
+      passwordHash: password ? hashPassword(password) : '',
       createdAt: now,
       updatedAt: now,
     };
@@ -789,7 +971,7 @@ async function startServer() {
       entityName: member.displayName,
       schoolId: '',
       action: 'member_added',
-      summary: `Added ${member.username} as ${member.role}`,
+      summary: `Added ${member.displayName}${member.email ? ` (${member.email})` : ''} as ${member.role}`,
       changes: [`Role: ${member.role}`],
       actor,
     });
@@ -813,6 +995,11 @@ async function startServer() {
     const role: MemberRole = req.body?.role === 'Admin' ? 'Admin' : 'Member';
     const active = typeof req.body?.active === 'boolean' ? req.body.active : target.active;
     const displayName = (String(req.body?.displayName ?? target.displayName).trim() || target.username).slice(0, 120);
+    const email = String(req.body?.email ?? target.email).trim().toLowerCase().slice(0, 128);
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
     const newPassword = String(req.body?.password ?? '');
     if (newPassword && (newPassword.length < 4 || newPassword.length > 128)) {
       res.status(400).json({ error: 'New password must be between 4 and 128 characters.' });
@@ -822,6 +1009,7 @@ async function startServer() {
     const updated: StoredMember = {
       ...target,
       displayName,
+      email,
       role,
       active,
       passwordHash: newPassword ? hashPassword(newPassword) : target.passwordHash,
@@ -834,7 +1022,7 @@ async function startServer() {
       entityName: updated.displayName,
       schoolId: '',
       action: 'member_updated',
-      summary: `Updated ${updated.username} (${updated.role}, ${updated.active ? 'Active' : 'Suspended'})`,
+      summary: `Updated ${updated.displayName} (${updated.role}, ${updated.active ? 'Active' : 'Suspended'})`,
       changes: [`Role: ${updated.role}`, `Active: ${updated.active ? 'Yes' : 'No'}`],
       actor,
     });

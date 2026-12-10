@@ -13,14 +13,14 @@ interface TeamViewProps {
   auditLogs: AuditLog[];
   currentMember: TeamMember;
   onAddMember: (input: {
-    username: string;
     displayName: string;
+    email: string;
     role: MemberRole;
-    password: string;
+    password?: string;
   }) => Promise<void>;
   onUpdateMember: (
     member: TeamMember,
-    updates: { displayName: string; role: MemberRole; active: boolean; password?: string }
+    updates: { displayName: string; email?: string; role: MemberRole; active: boolean; password?: string }
   ) => Promise<void>;
   onRemoveMember: (usernameId: string) => Promise<void>;
 }
@@ -43,42 +43,56 @@ export function TeamView({
   onRemoveMember,
 }: TeamViewProps) {
   const isAdmin = currentMember.role === 'Admin';
-  const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<MemberRole>('Member');
   const [submitting, setSubmitting] = useState(false);
+  const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    const clean = username.trim();
-    if (!/^[a-zA-Z0-9._@-]{2,64}$/.test(clean)) {
-      setError('Username must be 2–64 characters (letters, numbers, . _ @ -).');
+    setSavedMsg(null);
+    const cleanName = displayName.trim();
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanName) {
+      setError('Name is required.');
       return;
     }
-    if (password.length < 4) {
-      setError('Initial password must be at least 4 characters.');
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError('Please enter a valid email address.');
       return;
     }
-    if (members.some((m) => m.username.toLowerCase() === clean.toLowerCase())) {
-      setError('This username is already in the team list.');
+    if (password && password.length < 4) {
+      setError('Password must be at least 4 characters if set.');
+      return;
+    }
+    if (
+      members.some(
+        (m) =>
+          (m.email && m.email.toLowerCase() === cleanEmail) ||
+          m.username.toLowerCase() === cleanEmail
+      )
+    ) {
+      setError('This email is already in the team list.');
       return;
     }
 
     setSubmitting(true);
     try {
       await onAddMember({
-        username: clean,
-        displayName: displayName.trim() || clean,
+        displayName: cleanName,
+        email: cleanEmail,
         role,
-        password,
+        password: password || undefined,
       });
-      setUsername('');
       setDisplayName('');
+      setEmail('');
       setPassword('');
       setRole('Member');
+      setSavedMsg(`Saved — ${cleanName} added to team and Assigned To dropdowns.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to add member.');
     } finally {
@@ -93,17 +107,24 @@ export function TeamView({
           Team & Audit History
         </h1>
         <p className="text-sm text-slate-600 dark:text-slate-300">
-          Team accounts with access to the shared Aero Launch workspace.
+          Team members with access to the shared Aero Launch workspace and Assigned To dropdowns.
         </p>
       </div>
 
       {isAdmin && (
         <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
-          <div className="flex items-center gap-2">
-            <UserPlus className="w-4 h-4 text-[#6A428C] dark:text-[#F9A638]" />
-            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-              Add Team Member
-            </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <UserPlus className="w-4 h-4 text-[#6A428C] dark:text-[#F9A638]" />
+              <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                Add Team Member
+              </h2>
+            </div>
+            {savedMsg && (
+              <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                {savedMsg}
+              </span>
+            )}
           </div>
 
           {error && (
@@ -117,36 +138,25 @@ export function TeamView({
 
           <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
             <label className="block space-y-1">
-              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">Username *</span>
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">Name *</span>
               <input
                 type="text"
                 required
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="e.g. alice"
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-              />
-            </label>
-
-            <label className="block space-y-1">
-              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">Display Name</span>
-              <input
-                type="text"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="Optional name"
+                placeholder="e.g. Alice Smith"
                 className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
               />
             </label>
 
             <label className="block space-y-1">
-              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">Initial Password *</span>
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">Email *</span>
               <input
-                type="password"
+                type="email"
                 required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Min 4 chars"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="alice@aerolaunch.net"
                 className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
               />
             </label>
@@ -163,12 +173,25 @@ export function TeamView({
               </select>
             </label>
 
+            <label className="block space-y-1">
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Sign-In Password (optional)
+              </span>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Optional (min 4 chars)"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              />
+            </label>
+
             <button
               type="submit"
               disabled={submitting}
               className="px-4 py-2 text-sm font-semibold text-white bg-[#6A428C] hover:bg-[#583576] disabled:opacity-60 rounded-lg cursor-pointer"
             >
-              {submitting ? 'Adding...' : 'Add Member'}
+              {submitting ? 'Saving...' : 'Add Member'}
             </button>
           </form>
         </section>
@@ -200,13 +223,20 @@ export function TeamView({
                       {m.displayName}
                     </span>
                     <RoleBadge role={m.role} />
+                    {m.id === currentMember.id && (
+                      <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        (You)
+                      </span>
+                    )}
                     {!m.active && (
                       <span className="inline-flex items-center rounded-md border border-red-300 bg-red-50 px-2 py-0.5 text-xs font-medium text-red-800 dark:border-red-800 dark:bg-red-950/60 dark:text-red-300">
                         Suspended
                       </span>
                     )}
                   </div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400">@{m.username}</div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    {m.email ? m.email : `@${m.username}`}
+                  </div>
                 </div>
 
                 {isAdmin && !isPrimaryAdmin && (

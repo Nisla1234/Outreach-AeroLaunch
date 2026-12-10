@@ -96,3 +96,51 @@ export function RoleBadge({ role }: { role: MemberRole }) {
     </span>
   );
 }
+
+export function getCivilianSelectClass(status: CivilianCheck): string {
+  switch (status) {
+    case 'Cleared':
+      return 'border-emerald-400 bg-emerald-50 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200 font-semibold';
+    case 'Excluded':
+      return 'border-red-400 bg-red-50 text-red-900 dark:border-red-700 dark:bg-red-950/60 dark:text-red-200 font-semibold';
+    case 'Pending':
+    default:
+      return 'border-orange-400 bg-orange-50 text-orange-900 dark:border-orange-700 dark:bg-orange-950/60 dark:text-orange-200 font-semibold';
+  }
+}
+
+export function LastCheckedBadge({
+  lastCheckedDate,
+  checkedBy,
+}: {
+  lastCheckedDate: string;
+  checkedBy?: string;
+}) {
+  if (!lastCheckedDate) {
+    return (
+      <span className="text-xs font-mono-tabular text-slate-500 dark:text-slate-400">
+        Never
+      </span>
+    );
+  }
+  return (
+    <span
+      title={checkedBy ? `Checked by ${checkedBy}` : undefined}
+      className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-xs font-semibold font-mono-tabular text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 whitespace-nowrap"
+    >
+      ✓ {lastCheckedDate}
+    </span>
+  );
+}
+
+export function SentBeforeCheckBadge({ reason }: { reason?: string }) {
+  return (
+    <span
+      title={reason ? `Override reason: ${reason}` : undefined}
+      className="inline-flex items-center rounded-md border border-orange-300 bg-orange-50 px-2 py-0.5 text-xs font-semibold text-orange-800 dark:border-orange-800 dark:bg-orange-950/60 dark:text-orange-300 whitespace-nowrap"
+    >
+      Sent before civilian check
+    </span>
+  );
+}
+

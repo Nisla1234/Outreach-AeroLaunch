@@ -178,6 +178,50 @@ export function computeTodayBuckets(
   };
 }
 
+export interface SchoolTaskBuckets {
+  overdue: School[];
+  dueToday: School[];
+  upcoming: School[];
+}
+
+export function computeSchoolTaskBuckets(
+  schools: School[],
+  referenceDateIso: string = todayIsoDate()
+): SchoolTaskBuckets {
+  const overdue: School[] = [];
+  const dueToday: School[] = [];
+  const upcoming: School[] = [];
+
+  for (const school of schools) {
+    if (!school.dueDate) continue;
+    if (school.dueDate < referenceDateIso) {
+      overdue.push(school);
+    } else if (school.dueDate === referenceDateIso) {
+      dueToday.push(school);
+    } else {
+      upcoming.push(school);
+    }
+  }
+
+  overdue.sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.name.localeCompare(b.name));
+  dueToday.sort((a, b) => a.name.localeCompare(b.name));
+  upcoming.sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.name.localeCompare(b.name));
+
+  return { overdue, dueToday, upcoming };
+}
+
+export function isAssignedToMember(
+  item: { owner?: string; ownerEmail?: string },
+  member: { username: string; email?: string; displayName: string }
+): boolean {
+  const ownerId = (item.ownerEmail || '').trim().toLowerCase();
+  const ownerName = (item.owner || '').trim().toLowerCase();
+  const candidates = [member.username, member.email || '', member.displayName]
+    .map((v) => v.trim().toLowerCase())
+    .filter(Boolean);
+  return (ownerId !== '' && candidates.includes(ownerId)) || (ownerName !== '' && candidates.includes(ownerName));
+}
+
 export interface ReportRow {
   key: string;
   sent: number;
@@ -298,10 +342,13 @@ const TRACKED_SCHOOL_FIELDS: Array<{ key: keyof SchoolInput; label: string }> = 
   { key: 'phone', label: 'Phone' },
   { key: 'priority', label: 'Priority' },
   { key: 'civilianCheck', label: 'Civilian Check' },
+  { key: 'civilianCheckNote', label: 'Civilian Check Note' },
   { key: 'verificationStatus', label: 'Verification' },
   { key: 'sourceLink', label: 'Source Link' },
   { key: 'lastCheckedDate', label: 'Last Checked' },
-  { key: 'owner', label: 'Owner' },
+  { key: 'owner', label: 'Assigned To' },
+  { key: 'dueDate', label: 'Due Date' },
+  { key: 'nextAction', label: 'Next Action' },
 ];
 
 export function computeSchoolDiffs(prev: SchoolInput, next: SchoolInput): string[] {

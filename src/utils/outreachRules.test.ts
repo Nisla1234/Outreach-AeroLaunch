@@ -6,9 +6,11 @@ import {
   canEmailSchool,
   computeOutreachReports,
   computeSchoolDiffs,
+  computeSchoolTaskBuckets,
   computeTodayBuckets,
   daysBetweenIso,
   getRecentOutreachWarning,
+  isAssignedToMember,
   sanitizeHttpUrl,
 } from './outreachRules';
 import { SEED_SCHOOLS } from '../data/seedSchools';
@@ -34,6 +36,7 @@ function makeSchool(overrides: Partial<School> = {}): School {
     phone: '',
     priority: 'HIGH',
     civilianCheck: 'Cleared',
+    civilianCheckNote: '',
     verificationStatus: 'Unconfirmed',
     sourceLink: 'https://tritech.aero/basic-training',
     lastCheckedDate: '2026-12-01',
@@ -41,6 +44,8 @@ function makeSchool(overrides: Partial<School> = {}): School {
     checkedByEmail: 'alex@aerolaunch.net',
     owner: 'Alex',
     ownerEmail: 'alex@aerolaunch.net',
+    dueDate: '',
+    nextAction: '',
     createdByUid: 'u1',
     createdByEmail: 'alex@aerolaunch.net',
     createdByName: 'Alex',
@@ -165,12 +170,45 @@ test('sanitizeHttpUrl blocks javascript/data URLs and buildMailtoHref encodes pa
   assert.equal(href, 'mailto:info%40tritech.aero?subject=Hello%20%26%20Welcome');
 });
 
-test('computeSchoolDiffs tracks human-readable field changes', () => {
+test('computeSchoolDiffs tracks human-readable field changes including task & note fields', () => {
   const prev = makeSchool({ priority: 'MEDIUM', civilianCheck: 'Pending' });
-  const next = makeSchool({ priority: 'HIGH', civilianCheck: 'Cleared' });
+  const next = makeSchool({
+    priority: 'HIGH',
+    civilianCheck: 'Cleared',
+    civilianCheckNote: 'Civil MTO confirmed',
+    dueDate: '2026-12-15',
+    nextAction: 'Send intro deck',
+  });
   const diffs = computeSchoolDiffs(prev, next);
   assert.deepEqual(diffs, [
     'Priority: MEDIUM -> HIGH',
     'Civilian Check: Pending -> Cleared',
+    'Civilian Check Note: Empty -> Civil MTO confirmed',
+    'Due Date: Empty -> 2026-12-15',
+    'Next Action: Empty -> Send intro deck',
   ]);
 });
+
+test('computeSchoolTaskBuckets groups overdue, dueToday, and upcoming tasks and isAssignedToMember matches username/email/name', () => {
+  const schools = [
+    makeSchool({ id: 'over', dueDate: '2026-12-08', owner: 'Alice Smith', ownerEmail: 'alice' }),
+    makeSchool({ id: 'today', dueDate: '2026-12-10', owner: 'AeroLaunch', ownerEmail: 'AeroLaunch' }),
+    makeSchool({ id: 'up', dueDate: '2026-12-14', owner: '', ownerEmail: '' }),
+    makeSchool({ id: 'none', dueDate: '' }),
+  ];
+
+  const buckets = computeSchoolTaskBuckets(schools, '2026-12-10');
+  assert.deepEqual(buckets.overdue.map((s) => s.id), ['over']);
+  assert.deepEqual(buckets.dueToday.map((s) => s.id), ['today']);
+  assert.deepEqual(buckets.upcoming.map((s) => s.id), ['up']);
+
+  assert.equal(
+    isAssignedToMember(schools[0], { username: 'alice', email: 'alice@aerolaunch.net', displayName: 'Alice Smith' }),
+    true
+  );
+  assert.equal(
+    isAssignedToMember(schools[1], { username: 'alice', email: 'alice@aerolaunch.net', displayName: 'Alice Smith' }),
+    false
+  );
+});
+

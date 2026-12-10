@@ -20,6 +20,7 @@ export function getAuthToken(): string | null {
 
 async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers);
+  headers.set('X-Requested-With', 'AeroLaunchTracker');
   if (!headers.has('Content-Type') && options.body) {
     headers.set('Content-Type', 'application/json');
   }
@@ -27,7 +28,7 @@ async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
     headers.set('Authorization', `Bearer ${authToken}`);
   }
 
-  const res = await fetch(url, { ...options, headers });
+  const res = await fetch(url, { ...options, headers, credentials: 'same-origin' });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const msg = typeof data?.error === 'string' ? data.error : `Request failed (${res.status})`;
@@ -39,6 +40,7 @@ async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
 export interface AuthStatusResponse {
   needsInitialSetup: boolean;
   defaultUsername: string;
+  member?: TeamMember | null;
 }
 
 export interface AuthSessionResponse {
@@ -56,6 +58,10 @@ export interface TrackerDataResponse {
 
 export function fetchAuthStatus(): Promise<AuthStatusResponse> {
   return apiFetch<AuthStatusResponse>('/api/auth/status');
+}
+
+export function fetchCurrentMember(): Promise<{ member: TeamMember }> {
+  return apiFetch<{ member: TeamMember }>('/api/auth/me');
 }
 
 export async function claimInitialAdmin(input: {
@@ -83,6 +89,11 @@ export async function loginWithPassword(input: {
   return res;
 }
 
+export async function logoutApi(): Promise<void> {
+  setAuthToken(null);
+  await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+}
+
 export function fetchTrackerData(): Promise<TrackerDataResponse> {
   return apiFetch<TrackerDataResponse>('/api/data');
 }
@@ -98,6 +109,13 @@ export function updateSchoolApi(id: string, input: SchoolInput): Promise<{ schoo
   return apiFetch<{ school: School }>(`/api/schools/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: JSON.stringify(input),
+  });
+}
+
+export function patchSchoolApi(id: string, updates: Partial<SchoolInput>): Promise<{ school: School }> {
+  return apiFetch<{ school: School }>(`/api/schools/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(updates),
   });
 }
 
@@ -133,11 +151,15 @@ export function createOutreachApi(input: {
   schoolId: string;
   owner: string;
   ownerEmail: string;
+  sentBy?: string;
+  sentByEmail?: string;
   dateSent: string;
   sentTo: string;
   subject: string;
   followUpDate: string;
   nextAction: string;
+  sentBeforeCivilianCheck?: boolean;
+  civilianOverrideReason?: string;
 }): Promise<{ record: OutreachRecord }> {
   return apiFetch<{ record: OutreachRecord }>('/api/outreach', {
     method: 'POST',
@@ -184,10 +206,11 @@ export function deleteNoteApi(id: string): Promise<{ deleted: boolean }> {
 }
 
 export function addMemberApi(input: {
-  username: string;
   displayName: string;
+  email: string;
   role: MemberRole;
-  password: string;
+  username?: string;
+  password?: string;
 }): Promise<{ member: TeamMember }> {
   return apiFetch<{ member: TeamMember }>('/api/members', {
     method: 'POST',
@@ -197,7 +220,7 @@ export function addMemberApi(input: {
 
 export function updateMemberApi(
   id: string,
-  updates: { displayName: string; role: MemberRole; active: boolean; password?: string }
+  updates: { displayName: string; email?: string; role: MemberRole; active: boolean; password?: string }
 ): Promise<{ member: TeamMember }> {
   return apiFetch<{ member: TeamMember }>(`/api/members/${encodeURIComponent(id)}`, {
     method: 'PATCH',

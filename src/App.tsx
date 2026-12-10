@@ -13,10 +13,11 @@ import {
   fetchTrackerData,
   importSchoolsApi,
   loginWithPassword,
+  logoutApi,
   markSchoolCheckedApi,
+  patchSchoolApi,
   removeMemberApi,
   seedStarterSchoolsApi,
-  setAuthToken,
   updateMemberApi,
   updateOutreachApi,
   updateSchoolApi,
@@ -37,9 +38,11 @@ import {
   outreachToCsv,
   schoolsToCsv,
 } from './utils/importExport';
+import { AddTaskModal } from './components/AddTaskModal';
 import { AppHeader } from './components/AppHeader';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ImportModal } from './components/ImportModal';
+import { LogSentEmailModal } from './components/LogSentEmailModal';
 import { OutreachEditModal } from './components/OutreachEditModal';
 import { OutreachEmailModal } from './components/OutreachEmailModal';
 import { OutreachLogView } from './components/OutreachLogView';
@@ -93,8 +96,16 @@ function TrackerShell() {
   const [showSchoolModal, setShowSchoolModal] = useState(false);
   const [editingSchool, setEditingSchool] = useState<School | null>(null);
   const [emailModalSchool, setEmailModalSchool] = useState<School | null>(null);
+  const [logSentTarget, setLogSentTarget] = useState<{ open: boolean; school: School | null }>({
+    open: false,
+    school: null,
+  });
+  const [showAddTaskModal, setShowAddTaskModal] = useState(false);
   const [editingOutreach, setEditingOutreach] = useState<OutreachRecord | null>(null);
   const [showImportModal, setShowImportModal] = useState(false);
+  const [checkedUndoSnapshots, setCheckedUndoSnapshots] = useState<
+    Record<string, { lastCheckedDate: string; checkedBy: string; checkedByEmail: string }>
+  >({});
 
   useEffect(() => {
     const root = document.documentElement;
@@ -110,38 +121,76 @@ function TrackerShell() {
     }
   }, [theme]);
 
-  const loadAuthStatus = useCallback(async () => {
-    try {
-      const status = await fetchAuthStatus();
-      setNeedsInitialSetup(status.needsInitialSetup);
-      setDefaultUsername(status.defaultUsername || DEFAULT_ADMIN_USERNAME);
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Unable to reach server.');
-    } finally {
-      setAuthReady(true);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadAuthStatus();
-  }, [loadAuthStatus]);
-
-  const refreshData = useCallback(async () => {
-    setDataLoading(true);
-    setDataError(null);
-    try {
-      const snapshot = await fetchTrackerData();
+  const applySnapshot = useCallback(
+    (snapshot: {
+      members: TeamMember[];
+      schools: School[];
+      outreach: OutreachRecord[];
+      notes: SchoolNote[];
+      auditLogs: AuditLog[];
+    }) => {
       setMembers(snapshot.members);
       setSchools(snapshot.schools);
       setOutreach(snapshot.outreach);
       setNotes(snapshot.notes);
       setAuditLogs(snapshot.auditLogs);
+    },
+    []
+  );
+
+  const refreshData = useCallback(
+    async (silent = false) => {
+      if (!silent) {
+        setDataLoading(true);
+      }
+      setDataError(null);
+      try {
+        const snapshot = await fetchTrackerData();
+        applySnapshot(snapshot);
+      } catch (err) {
+        if (!silent) {
+          setDataError(err instanceof Error ? err.message : 'Failed to load workspace data.');
+        }
+      } finally {
+        if (!silent) {
+          setDataLoading(false);
+        }
+      }
+    },
+    [applySnapshot]
+  );
+
+  const loadAuthStatus = useCallback(async () => {
+    try {
+      const status = await fetchAuthStatus();
+      setNeedsInitialSetup(status.needsInitialSetup);
+      setDefaultUsername(status.defaultUsername || DEFAULT_ADMIN_USERNAME);
+      if (status.member) {
+        setMember(status.member);
+        await refreshData(false);
+      } else {
+        setMember(null);
+      }
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Failed to load workspace data.');
-    } finally {
-      setDataLoading(false);
+      setAuthError(err instanceof Error ? err.message : 'Unable to reach server.');
     }
-  }, []);
+  }, [refreshData]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        await loadAuthStatus();
+      } finally {
+        if (!cancelled) {
+          setAuthReady(true);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadAuthStatus]);
 
   const handleSubmitCredentials = async (username: string, password: string) => {
     setAuthError(null);
@@ -152,7 +201,7 @@ function TrackerShell() {
         : await loginWithPassword({ username, password });
       setMember(res.member);
       setNeedsInitialSetup(false);
-      await refreshData();
+      await refreshData(false);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Sign-in failed.');
     } finally {
@@ -161,7 +210,7 @@ function TrackerShell() {
   };
 
   const handleSignOut = async () => {
-    setAuthToken(null);
+    await logoutApi();
     setMember(null);
     setRoute('today');
     setSelectedSchoolId(null);
@@ -171,6 +220,49 @@ function TrackerShell() {
   const openSchool = (schoolId: string) => {
     setSelectedSchoolId(schoolId);
     setRoute('school_detail');
+  };
+
+  const handlePatchSchool = async (
+    schoolId: string,
+    updates: Partial<SchoolInput>
+  ): Promise<School> => {
+    const { school: updated } = await patchSchoolApi(schoolId, updates);
+    setSchools((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+    void refreshData(true);
+    return updated;
+  };
+
+  const handleMarkChecked = async (school: School): Promise<School> => {
+    const prevSnapshot = {
+      lastCheckedDate: school.lastCheckedDate,
+      checkedBy: school.checkedBy,
+      checkedByEmail: school.checkedByEmail,
+    };
+    const { school: updated } = await markSchoolCheckedApi(school.id);
+    setCheckedUndoSnapshots((prev) => ({
+      ...prev,
+      [school.id]: prevSnapshot,
+    }));
+    setSchools((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+    void refreshData(true);
+    return updated;
+  };
+
+  const handleUndoCheck = async (school: School): Promise<School> => {
+    const snapshot = checkedUndoSnapshots[school.id] ?? {
+      lastCheckedDate: '',
+      checkedBy: '',
+      checkedByEmail: '',
+    };
+    const { school: updated } = await patchSchoolApi(school.id, snapshot);
+    setCheckedUndoSnapshots((prev) => {
+      const next = { ...prev };
+      delete next[school.id];
+      return next;
+    });
+    setSchools((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+    void refreshData(true);
+    return updated;
   };
 
   if (!authReady) {
@@ -219,7 +311,7 @@ function TrackerShell() {
     setDataError(null);
     try {
       await seedStarterSchoolsApi();
-      await refreshData();
+      await refreshData(false);
     } catch (err) {
       setDataError(err instanceof Error ? err.message : 'Failed to load starter schools.');
     } finally {
@@ -260,13 +352,18 @@ function TrackerShell() {
           <TodayView
             schools={schools}
             outreach={outreach}
+            members={members}
+            currentMember={member}
             loading={dataLoading}
+            justCheckedIds={Object.fromEntries(
+              Object.keys(checkedUndoSnapshots).map((id) => [id, true])
+            )}
             onOpenSchool={openSchool}
             onEditOutreach={(rec) => setEditingOutreach(rec)}
-            onMarkChecked={async (school) => {
-              await markSchoolCheckedApi(school.id);
-              await refreshData();
-            }}
+            onPatchSchool={handlePatchSchool}
+            onMarkChecked={handleMarkChecked}
+            onUndoCheck={handleUndoCheck}
+            onOpenAddTask={() => setShowAddTaskModal(true)}
             onSeedStarter={handleSeedStarter}
             seeding={seeding}
           />
@@ -277,7 +374,13 @@ function TrackerShell() {
             schools={schools}
             members={members}
             loading={dataLoading}
+            justCheckedIds={Object.fromEntries(
+              Object.keys(checkedUndoSnapshots).map((id) => [id, true])
+            )}
             onOpenSchool={openSchool}
+            onPatchSchool={handlePatchSchool}
+            onMarkChecked={handleMarkChecked}
+            onUndoCheck={handleUndoCheck}
             onOpenImport={() => setShowImportModal(true)}
             onExportCsv={(list) => {
               const csv = schoolsToCsv(list);
@@ -301,10 +404,12 @@ function TrackerShell() {
           selectedSchool ? (
             <SchoolDetailView
               school={selectedSchool}
+              members={members}
               outreach={outreach}
               notes={selectedSchoolNotes}
               auditLogs={selectedSchoolAuditLogs}
               currentMember={member}
+              canUndoCheck={Boolean(checkedUndoSnapshots[selectedSchool.id])}
               onBack={() => setRoute('schools')}
               onEditSchool={() => {
                 setEditingSchool(selectedSchool);
@@ -314,25 +419,25 @@ function TrackerShell() {
                 await deleteSchoolApi(selectedSchool.id);
                 setSelectedSchoolId(null);
                 setRoute('schools');
-                await refreshData();
+                await refreshData(true);
               }}
-              onMarkChecked={async () => {
-                await markSchoolCheckedApi(selectedSchool.id);
-                await refreshData();
-              }}
+              onPatchSchool={(updates) => handlePatchSchool(selectedSchool.id, updates)}
+              onMarkChecked={() => handleMarkChecked(selectedSchool)}
+              onUndoCheck={() => handleUndoCheck(selectedSchool)}
               onOpenEmailModal={() => setEmailModalSchool(selectedSchool)}
+              onOpenLogSentEmail={() => setLogSentTarget({ open: true, school: selectedSchool })}
               onEditOutreach={(rec) => setEditingOutreach(rec)}
               onDeleteOutreach={async (rec) => {
                 await deleteOutreachApi(rec.id);
-                await refreshData();
+                await refreshData(true);
               }}
               onAddNote={async (content) => {
                 await addNoteApi(selectedSchool.id, content);
-                await refreshData();
+                await refreshData(true);
               }}
               onDeleteNote={async (note) => {
                 await deleteNoteApi(note.id);
-                await refreshData();
+                await refreshData(true);
               }}
             />
           ) : (
@@ -355,10 +460,11 @@ function TrackerShell() {
             currentMember={member}
             loading={dataLoading}
             onOpenSchool={openSchool}
+            onOpenLogSentEmail={() => setLogSentTarget({ open: true, school: null })}
             onEditOutreach={(rec) => setEditingOutreach(rec)}
             onDeleteOutreach={async (rec) => {
               await deleteOutreachApi(rec.id);
-              await refreshData();
+              await refreshData(true);
             }}
             onExportCsv={(list) => {
               const csv = outreachToCsv(list);
@@ -387,15 +493,15 @@ function TrackerShell() {
             currentMember={member}
             onAddMember={async (input) => {
               await addMemberApi(input);
-              await refreshData();
+              await refreshData(true);
             }}
             onUpdateMember={async (target, updates) => {
               await updateMemberApi(target.id, updates);
-              await refreshData();
+              await refreshData(true);
             }}
             onRemoveMember={async (id) => {
               await removeMemberApi(id);
-              await refreshData();
+              await refreshData(true);
             }}
           />
         )}
@@ -412,12 +518,24 @@ function TrackerShell() {
           onSave={async (input: SchoolInput) => {
             if (editingSchool) {
               await updateSchoolApi(editingSchool.id, input);
-              await refreshData();
+              await refreshData(true);
             } else {
               const { school: created } = await createSchoolApi(input);
-              await refreshData();
+              await refreshData(true);
               openSchool(created.id);
             }
+          }}
+        />
+      )}
+
+      {showAddTaskModal && schools.length > 0 && (
+        <AddTaskModal
+          schools={schools}
+          members={members}
+          currentMember={member}
+          onClose={() => setShowAddTaskModal(false)}
+          onSave={async (schoolId, updates) => {
+            await handlePatchSchool(schoolId, updates);
           }}
         />
       )}
@@ -431,7 +549,26 @@ function TrackerShell() {
           onClose={() => setEmailModalSchool(null)}
           onConfirmSent={async (input) => {
             await createOutreachApi(input);
-            await refreshData();
+            await refreshData(true);
+          }}
+        />
+      )}
+
+      {logSentTarget.open && schools.length > 0 && (
+        <LogSentEmailModal
+          schools={schools}
+          initialSchool={logSentTarget.school}
+          outreachList={outreach}
+          members={members}
+          currentMember={member}
+          onOpenSchool={(schoolId) => {
+            setLogSentTarget({ open: false, school: null });
+            openSchool(schoolId);
+          }}
+          onClose={() => setLogSentTarget({ open: false, school: null })}
+          onSave={async (input) => {
+            await createOutreachApi(input);
+            await refreshData(true);
           }}
         />
       )}
@@ -443,7 +580,7 @@ function TrackerShell() {
           onClose={() => setEditingOutreach(null)}
           onSave={async (updates) => {
             await updateOutreachApi(editingOutreach.id, updates);
-            await refreshData();
+            await refreshData(true);
           }}
         />
       )}
@@ -454,7 +591,7 @@ function TrackerShell() {
           onClose={() => setShowImportModal(false)}
           onImport={async (list, fileName) => {
             await importSchoolsApi(list, fileName);
-            await refreshData();
+            await refreshData(true);
           }}
         />
       )}

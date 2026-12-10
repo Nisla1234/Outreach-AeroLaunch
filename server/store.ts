@@ -38,9 +38,17 @@ export function loadDatabase(): TrackerDatabase {
     }
     const raw = fs.readFileSync(DB_FILE, 'utf8');
     const parsed = JSON.parse(raw) as Partial<TrackerDatabase>;
+    const schools = Array.isArray(parsed.schools)
+      ? parsed.schools.map((s) => ({
+          ...s,
+          civilianCheckNote: typeof s.civilianCheckNote === 'string' ? s.civilianCheckNote : '',
+          dueDate: typeof s.dueDate === 'string' ? s.dueDate : '',
+          nextAction: typeof s.nextAction === 'string' ? s.nextAction : '',
+        }))
+      : [];
     return {
       members: Array.isArray(parsed.members) ? parsed.members : [],
-      schools: Array.isArray(parsed.schools) ? parsed.schools : [],
+      schools,
       outreach: Array.isArray(parsed.outreach) ? parsed.outreach : [],
       notes: Array.isArray(parsed.notes) ? parsed.notes : [],
       auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],

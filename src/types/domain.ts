@@ -51,6 +51,7 @@ export interface School {
   phone: string;
   priority: Priority;
   civilianCheck: CivilianCheck;
+  civilianCheckNote: string;
   verificationStatus: VerificationStatus;
   sourceLink: string;
   lastCheckedDate: string;
@@ -58,6 +59,8 @@ export interface School {
   checkedByEmail: string;
   owner: string;
   ownerEmail: string;
+  dueDate: string;
+  nextAction: string;
   createdByUid: string;
   createdByEmail: string;
   createdByName: string;
@@ -100,6 +103,8 @@ export interface OutreachRecord {
   replySummary: string;
   meetingDate: string;
   nextAction: string;
+  sentBeforeCivilianCheck?: boolean;
+  civilianOverrideReason?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
