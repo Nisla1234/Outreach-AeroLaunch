@@ -1,4 +1,5 @@
 import type {
+  AssignmentEmailLog,
   AuditLog,
   MemberRole,
   OutreachRecord,
@@ -54,6 +55,7 @@ export interface TrackerDataResponse {
   outreach: OutreachRecord[];
   notes: SchoolNote[];
   auditLogs: AuditLog[];
+  assignmentEmailLogs: AssignmentEmailLog[];
 }
 
 export function fetchAuthStatus(): Promise<AuthStatusResponse> {
@@ -98,24 +100,47 @@ export function fetchTrackerData(): Promise<TrackerDataResponse> {
   return apiFetch<TrackerDataResponse>('/api/data');
 }
 
-export function createSchoolApi(input: SchoolInput): Promise<{ school: School }> {
-  return apiFetch<{ school: School }>('/api/schools', {
+export interface SchoolMutationResponse {
+  school: School;
+  emailNotification?: AssignmentEmailLog;
+}
+
+export function createSchoolApi(input: SchoolInput): Promise<SchoolMutationResponse> {
+  return apiFetch<SchoolMutationResponse>('/api/schools', {
     method: 'POST',
     body: JSON.stringify(input),
   });
 }
 
-export function updateSchoolApi(id: string, input: SchoolInput): Promise<{ school: School }> {
-  return apiFetch<{ school: School }>(`/api/schools/${encodeURIComponent(id)}`, {
+export function updateSchoolApi(id: string, input: SchoolInput): Promise<SchoolMutationResponse> {
+  return apiFetch<SchoolMutationResponse>(`/api/schools/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: JSON.stringify(input),
   });
 }
 
-export function patchSchoolApi(id: string, updates: Partial<SchoolInput>): Promise<{ school: School }> {
-  return apiFetch<{ school: School }>(`/api/schools/${encodeURIComponent(id)}`, {
+export function patchSchoolApi(
+  id: string,
+  updates: Partial<SchoolInput>
+): Promise<SchoolMutationResponse> {
+  return apiFetch<SchoolMutationResponse>(`/api/schools/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: JSON.stringify(updates),
+  });
+}
+
+export function resendAssignmentEmailApi(
+  schoolId: string
+): Promise<{ emailNotification: AssignmentEmailLog }> {
+  return apiFetch<{ emailNotification: AssignmentEmailLog }>(
+    `/api/schools/${encodeURIComponent(schoolId)}/resend-assignment-email`,
+    { method: 'POST' }
+  );
+}
+
+export function sendTestEmailApi(): Promise<{ emailNotification: AssignmentEmailLog }> {
+  return apiFetch<{ emailNotification: AssignmentEmailLog }>('/api/emails/test', {
+    method: 'POST',
   });
 }
 

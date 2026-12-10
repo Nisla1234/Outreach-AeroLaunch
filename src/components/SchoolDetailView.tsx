@@ -9,12 +9,15 @@ import {
   ExternalLink,
   History,
   Mail,
+  MailCheck,
   MailPlus,
   MessageSquarePlus,
+  RefreshCw,
   ShieldBan,
   Trash2,
 } from 'lucide-react';
 import type {
+  AssignmentEmailLog,
   AuditLog,
   CivilianCheck,
   OutreachRecord,
@@ -47,6 +50,8 @@ interface SchoolDetailViewProps {
   auditLogs: AuditLog[];
   currentMember: TeamMember;
   canUndoCheck: boolean;
+  latestAssignmentEmail?: AssignmentEmailLog | null;
+  onResendAssignmentEmail?: () => Promise<AssignmentEmailLog>;
   onBack: () => void;
   onEditSchool: () => void;
   onDeleteSchool: () => Promise<void>;
@@ -81,6 +86,8 @@ export function SchoolDetailView({
   auditLogs,
   currentMember,
   canUndoCheck,
+  latestAssignmentEmail,
+  onResendAssignmentEmail,
   onBack,
   onEditSchool,
   onDeleteSchool,
@@ -102,6 +109,7 @@ export function SchoolDetailView({
   const [civilianNoteDraft, setCivilianNoteDraft] = useState(school.civilianCheckNote || '');
   const [savingTask, setSavingTask] = useState(false);
   const [savedTask, setSavedTask] = useState(false);
+  const [resendingMail, setResendingMail] = useState(false);
   const [savingCheck, setSavingCheck] = useState(false);
   const [savedCheck, setSavedCheck] = useState(false);
   const [savingCheckedSite, setSavingCheckedSite] = useState(false);
@@ -543,6 +551,47 @@ export function SchoolDetailView({
               </button>
             </div>
           </label>
+
+          {latestAssignmentEmail && (school.ownerEmail || school.owner) && (
+            <div
+              className={`rounded-lg border px-3 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                latestAssignmentEmail.status === 'sent'
+                  ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200'
+                  : 'border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/50 text-red-900 dark:text-red-200'
+              }`}
+            >
+              <div className="flex items-start gap-2">
+                {latestAssignmentEmail.status === 'sent' ? (
+                  <MailCheck className="w-4 h-4 shrink-0 text-emerald-700 dark:text-emerald-400" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0 text-red-700 dark:text-red-400" />
+                )}
+                <span>
+                  {latestAssignmentEmail.status === 'sent'
+                    ? `Email sent to ${latestAssignmentEmail.recipientName} (${latestAssignmentEmail.recipientEmail})`
+                    : `Email failed: ${latestAssignmentEmail.error || 'Delivery error'}`}
+                </span>
+              </div>
+              {onResendAssignmentEmail && latestAssignmentEmail.status === 'failed' && (
+                <button
+                  type="button"
+                  disabled={resendingMail}
+                  onClick={async () => {
+                    setResendingMail(true);
+                    try {
+                      await onResendAssignmentEmail();
+                    } finally {
+                      setResendingMail(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-md bg-white dark:bg-slate-900 border border-red-300 dark:border-red-700 hover:bg-red-100/60 cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  {resendingMail ? 'Resending...' : 'Resend'}
+                </button>
+              )}
+            </div>
+          )}
         </section>
 
         <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">

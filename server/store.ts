@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
+  AssignmentEmailLog,
   AuditLog,
   OutreachRecord,
   School,
@@ -18,6 +19,7 @@ export interface TrackerDatabase {
   outreach: OutreachRecord[];
   notes: SchoolNote[];
   auditLogs: AuditLog[];
+  assignmentEmailLogs: AssignmentEmailLog[];
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
@@ -29,6 +31,7 @@ const EMPTY_DB: TrackerDatabase = {
   outreach: [],
   notes: [],
   auditLogs: [],
+  assignmentEmailLogs: [],
 };
 
 export function loadDatabase(): TrackerDatabase {
@@ -52,6 +55,7 @@ export function loadDatabase(): TrackerDatabase {
       outreach: Array.isArray(parsed.outreach) ? parsed.outreach : [],
       notes: Array.isArray(parsed.notes) ? parsed.notes : [],
       auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
+      assignmentEmailLogs: Array.isArray(parsed.assignmentEmailLogs) ? parsed.assignmentEmailLogs : [],
     };
   } catch (err) {
     console.error('Failed to load tracker database, starting fresh:', err);

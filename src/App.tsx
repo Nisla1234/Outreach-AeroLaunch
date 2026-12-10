@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { AlertCircle } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertCircle, MailCheck, RefreshCw, X } from 'lucide-react';
 import {
   addMemberApi,
   addNoteApi,
@@ -17,13 +17,16 @@ import {
   markSchoolCheckedApi,
   patchSchoolApi,
   removeMemberApi,
+  resendAssignmentEmailApi,
   seedStarterSchoolsApi,
+  sendTestEmailApi,
   updateMemberApi,
   updateOutreachApi,
   updateSchoolApi,
 } from './services/apiClient';
 import type {
   AppRoute,
+  AssignmentEmailLog,
   AuditLog,
   OutreachRecord,
   School,
@@ -90,8 +93,17 @@ function TrackerShell() {
   const [outreach, setOutreach] = useState<OutreachRecord[]>([]);
   const [notes, setNotes] = useState<SchoolNote[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [assignmentEmailLogs, setAssignmentEmailLogs] = useState<AssignmentEmailLog[]>([]);
+  const [emailBanner, setEmailBanner] = useState<AssignmentEmailLog | null>(null);
+  const [resendingBanner, setResendingBanner] = useState(false);
   const [dataLoading, setDataLoading] = useState(false);
   const [seeding, setSeeding] = useState(false);
+
+  const pendingDeepLinkSchoolId = useRef<string | null>(
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('school')
+      : null
+  );
 
   const [showSchoolModal, setShowSchoolModal] = useState(false);
   const [editingSchool, setEditingSchool] = useState<School | null>(null);
@@ -128,12 +140,24 @@ function TrackerShell() {
       outreach: OutreachRecord[];
       notes: SchoolNote[];
       auditLogs: AuditLog[];
+      assignmentEmailLogs?: AssignmentEmailLog[];
     }) => {
       setMembers(snapshot.members);
       setSchools(snapshot.schools);
       setOutreach(snapshot.outreach);
       setNotes(snapshot.notes);
       setAuditLogs(snapshot.auditLogs);
+      if (Array.isArray(snapshot.assignmentEmailLogs)) {
+        setAssignmentEmailLogs(snapshot.assignmentEmailLogs);
+      }
+      if (pendingDeepLinkSchoolId.current) {
+        const targetId = pendingDeepLinkSchoolId.current;
+        if (snapshot.schools.some((s) => s.id === targetId)) {
+          setSelectedSchoolId(targetId);
+          setRoute('school_detail');
+          pendingDeepLinkSchoolId.current = null;
+        }
+      }
     },
     []
   );
@@ -217,19 +241,63 @@ function TrackerShell() {
     await loadAuthStatus();
   };
 
+  const syncUrlForSchool = (schoolId: string | null) => {
+    try {
+      const url = new URL(window.location.href);
+      if (schoolId) {
+        url.searchParams.set('school', schoolId);
+      } else {
+        url.searchParams.delete('school');
+      }
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+    } catch {
+      // ignore history errors
+    }
+  };
+
   const openSchool = (schoolId: string) => {
     setSelectedSchoolId(schoolId);
     setRoute('school_detail');
+    syncUrlForSchool(schoolId);
+  };
+
+  const handleEmailNotification = (notification?: AssignmentEmailLog) => {
+    if (!notification) return;
+    setEmailBanner(notification);
+    setAssignmentEmailLogs((prev) => [notification, ...prev.filter((item) => item.id !== notification.id)]);
   };
 
   const handlePatchSchool = async (
     schoolId: string,
     updates: Partial<SchoolInput>
   ): Promise<School> => {
-    const { school: updated } = await patchSchoolApi(schoolId, updates);
+    const { school: updated, emailNotification } = await patchSchoolApi(schoolId, updates);
     setSchools((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+    handleEmailNotification(emailNotification);
     void refreshData(true);
     return updated;
+  };
+
+  const handleResendAssignmentEmail = async (schoolId: string): Promise<AssignmentEmailLog> => {
+    setResendingBanner(true);
+    try {
+      const { emailNotification } = await resendAssignmentEmailApi(schoolId);
+      handleEmailNotification(emailNotification);
+      void refreshData(true);
+      return emailNotification;
+    } finally {
+      setResendingBanner(false);
+    }
+  };
+
+  const handleSendTestEmail = async (): Promise<AssignmentEmailLog> => {
+    const { emailNotification } = await sendTestEmailApi();
+    setAssignmentEmailLogs((prev) => [
+      emailNotification,
+      ...prev.filter((item) => item.id !== emailNotification.id),
+    ]);
+    void refreshData(true);
+    return emailNotification;
   };
 
   const handleMarkChecked = async (school: School): Promise<School> => {
@@ -325,7 +393,10 @@ function TrackerShell() {
         activeRoute={route}
         onNavigate={(next) => {
           setRoute(next);
-          if (next !== 'school_detail') setSelectedSchoolId(null);
+          if (next !== 'school_detail') {
+            setSelectedSchoolId(null);
+            syncUrlForSchool(null);
+          }
         }}
         member={member}
         theme={theme}
@@ -345,6 +416,59 @@ function TrackerShell() {
           >
             <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
             <div className="break-words">{dataError}</div>
+          </div>
+        )}
+
+        {emailBanner && (
+          <div
+            role={emailBanner.status === 'failed' ? 'alert' : 'status'}
+            className={`mb-6 rounded-xl border p-4 flex flex-wrap items-center justify-between gap-3 text-sm ${
+              emailBanner.status === 'sent'
+                ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200'
+                : 'border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/50 text-red-900 dark:text-red-200'
+            }`}
+          >
+            <div className="flex items-start gap-2.5">
+              {emailBanner.status === 'sent' ? (
+                <MailCheck className="w-5 h-5 shrink-0 mt-0.5 text-emerald-700 dark:text-emerald-400" />
+              ) : (
+                <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-red-700 dark:text-red-400" />
+              )}
+              <div>
+                <div className="font-semibold">
+                  {emailBanner.status === 'sent'
+                    ? `Email sent to ${emailBanner.recipientName}`
+                    : `Assignment saved, but email to ${emailBanner.recipientName} failed`}
+                </div>
+                <div className="text-xs opacity-90 mt-0.5">
+                  {emailBanner.status === 'sent'
+                    ? `${emailBanner.schoolName} · Sent to ${emailBanner.recipientEmail}`
+                    : `${emailBanner.schoolName} · ${emailBanner.error || 'Unknown delivery error'}`}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {emailBanner.status === 'failed' && emailBanner.schoolId && (
+                <button
+                  type="button"
+                  disabled={resendingBanner}
+                  onClick={() => void handleResendAssignmentEmail(emailBanner.schoolId)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-white dark:bg-slate-900 border border-red-300 dark:border-red-700 hover:bg-red-100/60 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  {resendingBanner ? 'Resending...' : 'Resend'}
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Dismiss email notification"
+                onClick={() => setEmailBanner(null)}
+                className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         )}
 
@@ -410,7 +534,17 @@ function TrackerShell() {
               auditLogs={selectedSchoolAuditLogs}
               currentMember={member}
               canUndoCheck={Boolean(checkedUndoSnapshots[selectedSchool.id])}
-              onBack={() => setRoute('schools')}
+              latestAssignmentEmail={
+                assignmentEmailLogs.find(
+                  (log) => log.type === 'assignment' && log.schoolId === selectedSchool.id
+                ) ?? null
+              }
+              onResendAssignmentEmail={() => handleResendAssignmentEmail(selectedSchool.id)}
+              onBack={() => {
+                setRoute('schools');
+                setSelectedSchoolId(null);
+                syncUrlForSchool(null);
+              }}
               onEditSchool={() => {
                 setEditingSchool(selectedSchool);
                 setShowSchoolModal(true);
@@ -419,6 +553,7 @@ function TrackerShell() {
                 await deleteSchoolApi(selectedSchool.id);
                 setSelectedSchoolId(null);
                 setRoute('schools');
+                syncUrlForSchool(null);
                 await refreshData(true);
               }}
               onPatchSchool={(updates) => handlePatchSchool(selectedSchool.id, updates)}
@@ -489,20 +624,28 @@ function TrackerShell() {
         {route === 'team' && (
           <TeamView
             members={members}
+            schools={schools}
             auditLogs={auditLogs}
+            assignmentEmailLogs={assignmentEmailLogs}
             currentMember={member}
             onAddMember={async (input) => {
               await addMemberApi(input);
               await refreshData(true);
             }}
             onUpdateMember={async (target, updates) => {
-              await updateMemberApi(target.id, updates);
+              const { member: updatedMember } = await updateMemberApi(target.id, updates);
+              if (updatedMember.id === member.id) {
+                setMember(updatedMember);
+              }
               await refreshData(true);
             }}
             onRemoveMember={async (id) => {
               await removeMemberApi(id);
               await refreshData(true);
             }}
+            onSendTestEmail={handleSendTestEmail}
+            onResendAssignmentEmail={handleResendAssignmentEmail}
+            onOpenSchool={openSchool}
           />
         )}
       </main>
@@ -517,10 +660,12 @@ function TrackerShell() {
           }}
           onSave={async (input: SchoolInput) => {
             if (editingSchool) {
-              await updateSchoolApi(editingSchool.id, input);
+              const { emailNotification } = await updateSchoolApi(editingSchool.id, input);
+              handleEmailNotification(emailNotification);
               await refreshData(true);
             } else {
-              const { school: created } = await createSchoolApi(input);
+              const { school: created, emailNotification } = await createSchoolApi(input);
+              handleEmailNotification(emailNotification);
               await refreshData(true);
               openSchool(created.id);
             }

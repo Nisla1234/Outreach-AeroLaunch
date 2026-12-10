@@ -129,11 +129,30 @@ export type AuditAction =
   | 'imported'
   | 'member_added'
   | 'member_updated'
-  | 'member_removed';
+  | 'member_removed'
+  | 'assignment_email';
+
+export interface AssignmentEmailLog {
+  id: string;
+  type: 'assignment' | 'test';
+  schoolId: string;
+  schoolName: string;
+  date: string;
+  time: string;
+  sentAt: string;
+  recipientName: string;
+  recipientEmail: string;
+  recipientUsername: string;
+  senderName: string;
+  senderUsername: string;
+  subject: string;
+  status: 'sent' | 'failed';
+  error?: string;
+}
 
 export interface AuditLog {
   id: string;
-  entityType: 'school' | 'outreach' | 'note' | 'member' | 'import';
+  entityType: 'school' | 'outreach' | 'note' | 'member' | 'import' | 'email';
   entityId: string;
   entityName: string;
   schoolId: string;

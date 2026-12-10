@@ -16,11 +16,19 @@ import {
   sanitizeMemberForClient,
   saveDatabase,
   type StoredMember,
+  type TrackerDatabase,
 } from './server/store.ts';
+import {
+  dispatchAssignmentEmail,
+  dispatchTestEmail,
+  resolveAppBaseUrl,
+  shouldTriggerAssignmentEmail,
+} from './server/assignmentMailer.ts';
 import { SEED_SCHOOLS } from './src/data/seedSchools.ts';
 import {
   DEFAULT_ADMIN_USERNAME,
   PART_147_CATEGORIES,
+  type AssignmentEmailLog,
   type AuditAction,
   type AuditLog,
   type CivilianCheck,
@@ -245,6 +253,67 @@ function appendAuditLog(
   }
 }
 
+function findTeamMemberForAssignee(
+  members: StoredMember[],
+  ownerEmail: string | undefined,
+  ownerName: string | undefined
+): StoredMember | null {
+  const emailKey = (ownerEmail ?? '').trim().toLowerCase();
+  const nameKey = (ownerName ?? '').trim().toLowerCase();
+  if (!emailKey && !nameKey) return null;
+  return (
+    members.find(
+      (m) =>
+        (emailKey &&
+          (m.username.toLowerCase() === emailKey ||
+            (m.email && m.email.toLowerCase() === emailKey))) ||
+        (nameKey && m.displayName.toLowerCase() === nameKey)
+    ) ?? null
+  );
+}
+
+function getRequestAppBaseUrl(req: Request): string {
+  return resolveAppBaseUrl({
+    appUrlEnv: process.env.APP_URL,
+    forwardedProto: String(req.headers['x-forwarded-proto'] ?? ''),
+    forwardedHost: String(req.headers['x-forwarded-host'] ?? ''),
+    host: String(req.headers.host ?? ''),
+  });
+}
+
+function recordAssignmentEmailLog(
+  db: TrackerDatabase,
+  emailLog: AssignmentEmailLog,
+  actor: StoredMember
+) {
+  db.assignmentEmailLogs.unshift(emailLog);
+  if (db.assignmentEmailLogs.length > 500) {
+    db.assignmentEmailLogs.length = 500;
+  }
+  appendAuditLog(db.auditLogs, {
+    entityType: emailLog.schoolId ? 'school' : 'email',
+    entityId: emailLog.schoolId || emailLog.id,
+    entityName: emailLog.schoolName || emailLog.recipientName,
+    schoolId: emailLog.schoolId,
+    action: 'assignment_email',
+    summary:
+      emailLog.type === 'test'
+        ? emailLog.status === 'sent'
+          ? `Sent test email to ${emailLog.recipientEmail}`
+          : `Test email to ${emailLog.recipientEmail || emailLog.recipientName} failed: ${emailLog.error || 'Unknown error'}`
+        : emailLog.status === 'sent'
+        ? `Sent assignment email to ${emailLog.recipientName} (${emailLog.recipientEmail})`
+        : `Assignment email to ${emailLog.recipientName} failed: ${emailLog.error || 'Unknown error'}`,
+    changes: [
+      `Subject: ${emailLog.subject}`,
+      `Recipient: ${emailLog.recipientEmail || 'No email set'}`,
+      `Status: ${emailLog.status === 'sent' ? 'Sent' : 'Failed'}`,
+    ],
+    actor,
+  });
+  saveDatabase(db);
+}
+
 async function startServer() {
   const db = loadDatabase();
   const app = express();
@@ -440,17 +509,28 @@ async function startServer() {
       outreach: [...db.outreach].sort((a, b) => b.dateSent.localeCompare(a.dateSent)),
       notes: db.notes,
       auditLogs: db.auditLogs.slice(0, 150),
+      assignmentEmailLogs: db.assignmentEmailLogs.slice(0, 200),
     });
   });
 
   // Schools
-  app.post('/api/schools', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/schools', requireAuth, async (req: AuthenticatedRequest, res) => {
     const parsed = normalizeSchoolInput(req.body ?? {});
     if ('error' in parsed) {
       res.status(400).json({ error: parsed.error });
       return;
     }
     const actor = req.currentMember!;
+    const matchedAssignee = findTeamMemberForAssignee(
+      db.members,
+      parsed.ownerEmail,
+      parsed.owner
+    );
+    if (matchedAssignee) {
+      parsed.owner = matchedAssignee.displayName;
+      parsed.ownerEmail = matchedAssignee.username;
+    }
+
     const now = new Date().toISOString();
     const school: School = {
       id: makeId('sch'),
@@ -476,10 +556,23 @@ async function startServer() {
       actor,
     });
     saveDatabase(db);
-    res.status(201).json({ school });
+
+    let emailNotification: AssignmentEmailLog | undefined;
+    if (shouldTriggerAssignmentEmail('', '', school.ownerEmail, school.owner)) {
+      emailNotification = await dispatchAssignmentEmail({
+        id: makeId('mail'),
+        school,
+        assignee: matchedAssignee,
+        sender: { username: actor.username, displayName: actor.displayName },
+        appBaseUrl: getRequestAppBaseUrl(req),
+      });
+      recordAssignmentEmailLog(db, emailNotification, actor);
+    }
+
+    res.status(201).json({ school, emailNotification });
   });
 
-  app.patch('/api/schools/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.patch('/api/schools/:id', requireAuth, async (req: AuthenticatedRequest, res) => {
     const idx = db.schools.findIndex((s) => s.id === req.params.id);
     if (idx === -1) {
       res.status(404).json({ error: 'School not found.' });
@@ -492,10 +585,7 @@ async function startServer() {
       ...body,
     };
     if (typeof body.ownerEmail === 'string' && body.owner === undefined) {
-      const matched = db.members.find(
-        (m) => m.username.toLowerCase() === body.ownerEmail!.trim().toLowerCase()
-          || (m.email && m.email.toLowerCase() === body.ownerEmail!.trim().toLowerCase())
-      );
+      const matched = findTeamMemberForAssignee(db.members, body.ownerEmail, undefined);
       merged.owner = matched ? matched.displayName : '';
       if (matched) {
         merged.ownerEmail = matched.username;
@@ -515,6 +605,16 @@ async function startServer() {
     }
 
     const actor = req.currentMember!;
+    const matchedAssignee = findTeamMemberForAssignee(
+      db.members,
+      parsed.ownerEmail,
+      parsed.owner
+    );
+    if (matchedAssignee) {
+      parsed.owner = matchedAssignee.displayName;
+      parsed.ownerEmail = matchedAssignee.username;
+    }
+
     const updated: School = {
       ...prev,
       ...parsed,
@@ -535,7 +635,66 @@ async function startServer() {
       actor,
     });
     saveDatabase(db);
-    res.json({ school: updated });
+
+    let emailNotification: AssignmentEmailLog | undefined;
+    if (
+      shouldTriggerAssignmentEmail(
+        prev.ownerEmail,
+        prev.owner,
+        updated.ownerEmail,
+        updated.owner
+      )
+    ) {
+      emailNotification = await dispatchAssignmentEmail({
+        id: makeId('mail'),
+        school: updated,
+        assignee: matchedAssignee,
+        sender: { username: actor.username, displayName: actor.displayName },
+        appBaseUrl: getRequestAppBaseUrl(req),
+      });
+      recordAssignmentEmailLog(db, emailNotification, actor);
+    }
+
+    res.json({ school: updated, emailNotification });
+  });
+
+  app.post('/api/schools/:id/resend-assignment-email', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const school = db.schools.find((s) => s.id === req.params.id);
+    if (!school) {
+      res.status(404).json({ error: 'School not found.' });
+      return;
+    }
+    if (!school.ownerEmail && !school.owner) {
+      res.status(400).json({ error: 'This school is not assigned to a team member.' });
+      return;
+    }
+    const actor = req.currentMember!;
+    const assignee = findTeamMemberForAssignee(db.members, school.ownerEmail, school.owner);
+    const emailNotification = await dispatchAssignmentEmail({
+      id: makeId('mail'),
+      school,
+      assignee,
+      sender: { username: actor.username, displayName: actor.displayName },
+      appBaseUrl: getRequestAppBaseUrl(req),
+    });
+    recordAssignmentEmailLog(db, emailNotification, actor);
+    res.json({ emailNotification });
+  });
+
+  app.post('/api/emails/test', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const actor = db.members.find((m) => m.id === req.currentMember!.id) ?? req.currentMember!;
+    const emailNotification = await dispatchTestEmail({
+      id: makeId('mail'),
+      recipient: {
+        username: actor.username,
+        displayName: actor.displayName,
+        email: actor.email,
+        active: actor.active,
+      },
+      appBaseUrl: getRequestAppBaseUrl(req),
+    });
+    recordAssignmentEmailLog(db, emailNotification, actor);
+    res.json({ emailNotification });
   });
 
   app.post('/api/schools/:id/check-website', requireAuth, (req: AuthenticatedRequest, res) => {
