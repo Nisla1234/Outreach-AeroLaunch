@@ -1,0 +1,330 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Global Primitives & Helpers
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isVerified() { return isSignedIn() && request.auth.token.email_verified == true; }
+    function userEmailLower() { return request.auth.token.email.lower(); }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailDocId(emailId) {
+      return emailId is string
+        && emailId.size() >= 5
+        && emailId.size() <= 128
+        && emailId.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function isIsoDate(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isOptionalIsoDate(val) {
+      return val is string && (val.size() == 0 || (val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$')));
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && userEmailLower() == 'dgtlglry@gmail.com';
+    }
+
+    function isApprovedMember() {
+      return isBootstrappedAdmin() || (
+        isVerified()
+        && exists(/databases/$(database)/documents/members/$(userEmailLower()))
+        && get(/databases/$(database)/documents/members/$(userEmailLower())).data.active == true
+      );
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerified()
+        && exists(/databases/$(database)/documents/members/$(userEmailLower()))
+        && get(/databases/$(database)/documents/members/$(userEmailLower())).data.active == true
+        && get(/databases/$(database)/documents/members/$(userEmailLower())).data.role == 'Admin'
+      );
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidMember(data, memberEmail) {
+      return data.keys().hasAll(['email', 'displayName', 'role', 'active', 'uid', 'addedByEmail', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'displayName', 'role', 'active', 'uid', 'addedByEmail', 'createdAt', 'updatedAt'])
+        && data.email is string
+        && data.email == memberEmail
+        && data.email.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['Admin', 'Member']
+        && data.active is bool
+        && data.uid is string && data.uid.size() <= 128
+        && data.addedByEmail is string && data.addedByEmail.size() >= 3 && data.addedByEmail.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSchool(data) {
+      return data.keys().hasAll([
+        'name', 'country', 'websiteLink', 'coursePageLink', 'part147ApprovalNumber',
+        'categories', 'categoriesNote', 'basicTrainingOffered', 'duration', 'language',
+        'fees', 'internationalStudents', 'admissionsEmail', 'partnershipContact', 'phone',
+        'priority', 'civilianCheck', 'verificationStatus', 'sourceLink', 'lastCheckedDate',
+        'checkedBy', 'checkedByEmail', 'owner', 'ownerEmail',
+        'createdByUid', 'createdByEmail', 'createdByName',
+        'updatedByUid', 'updatedByEmail', 'updatedByName',
+        'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+        'name', 'country', 'websiteLink', 'coursePageLink', 'part147ApprovalNumber',
+        'categories', 'categoriesNote', 'basicTrainingOffered', 'duration', 'language',
+        'fees', 'internationalStudents', 'admissionsEmail', 'partnershipContact', 'phone',
+        'priority', 'civilianCheck', 'verificationStatus', 'sourceLink', 'lastCheckedDate',
+        'checkedBy', 'checkedByEmail', 'owner', 'ownerEmail',
+        'createdByUid', 'createdByEmail', 'createdByName',
+        'updatedByUid', 'updatedByEmail', 'updatedByName',
+        'createdAt', 'updatedAt'
+      ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.country is string && data.country.size() >= 1 && data.country.size() <= 100
+        && data.websiteLink is string && data.websiteLink.size() <= 500
+        && data.coursePageLink is string && data.coursePageLink.size() <= 500
+        && data.part147ApprovalNumber is string && data.part147ApprovalNumber.size() <= 120
+        && data.categories is list && data.categories.size() >= 1 && data.categories.size() <= 12
+        && data.categories[0] is string && data.categories[0].size() <= 40
+        && data.categories.hasOnly(['A', 'A1', 'B1', 'B1.1', 'B1.2', 'B1.3', 'B1.4', 'B2', 'B2L', 'B3', 'Unconfirmed'])
+        && data.categoriesNote is string && data.categoriesNote.size() <= 200
+        && data.basicTrainingOffered in ['Yes', 'No', 'Unconfirmed']
+        && data.duration is string && data.duration.size() <= 120
+        && data.language is string && data.language.size() <= 120
+        && data.fees is string && data.fees.size() <= 200
+        && data.internationalStudents in ['Yes', 'No', 'Unconfirmed']
+        && data.admissionsEmail is string && data.admissionsEmail.size() <= 200
+        && data.partnershipContact is string && data.partnershipContact.size() <= 200
+        && data.phone is string && data.phone.size() <= 80
+        && data.priority in ['HIGH', 'MEDIUM', 'LOW', 'HOLD', 'EXISTING PARTNER']
+        && data.civilianCheck in ['Pending', 'Cleared', 'Excluded']
+        && data.verificationStatus in ['Unconfirmed', 'Needs Review', 'Verified']
+        && data.sourceLink is string && data.sourceLink.size() <= 500
+        && data.lastCheckedDate is string && data.lastCheckedDate.size() <= 40
+        && data.checkedBy is string && data.checkedBy.size() <= 120
+        && data.checkedByEmail is string && data.checkedByEmail.size() <= 128
+        && data.owner is string && data.owner.size() <= 120
+        && data.ownerEmail is string && data.ownerEmail.size() <= 128
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+        && data.createdByEmail is string && data.createdByEmail.size() >= 1 && data.createdByEmail.size() <= 128
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128
+        && data.updatedByEmail is string && data.updatedByEmail.size() >= 1 && data.updatedByEmail.size() <= 128
+        && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOutreach(data) {
+      return data.keys().hasAll([
+        'schoolId', 'schoolName', 'schoolCountry', 'owner', 'ownerEmail',
+        'sentBy', 'sentByEmail', 'sentByUid', 'dateSent', 'sentTo', 'subject',
+        'followUpDate', 'replyReceived', 'replyDate', 'replySummary',
+        'meetingDate', 'nextAction', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+        'schoolId', 'schoolName', 'schoolCountry', 'owner', 'ownerEmail',
+        'sentBy', 'sentByEmail', 'sentByUid', 'dateSent', 'sentTo', 'subject',
+        'followUpDate', 'replyReceived', 'replyDate', 'replySummary',
+        'meetingDate', 'nextAction', 'createdAt', 'updatedAt'
+      ])
+        && isValidId(data.schoolId)
+        && data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 200
+        && data.schoolCountry is string && data.schoolCountry.size() >= 1 && data.schoolCountry.size() <= 100
+        && data.owner is string && data.owner.size() >= 1 && data.owner.size() <= 120
+        && data.ownerEmail is string && data.ownerEmail.size() <= 128
+        && data.sentBy is string && data.sentBy.size() >= 1 && data.sentBy.size() <= 120
+        && data.sentByEmail is string && data.sentByEmail.size() >= 1 && data.sentByEmail.size() <= 128
+        && data.sentByUid is string && data.sentByUid.size() >= 1 && data.sentByUid.size() <= 128
+        && isIsoDate(data.dateSent)
+        && data.sentTo is string && data.sentTo.size() >= 1 && data.sentTo.size() <= 200
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 300
+        && isIsoDate(data.followUpDate)
+        && data.replyReceived in ['Yes', 'No']
+        && isOptionalIsoDate(data.replyDate)
+        && data.replySummary is string && data.replySummary.size() <= 2000
+        && isOptionalIsoDate(data.meetingDate)
+        && data.nextAction is string && data.nextAction.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNote(data) {
+      return data.keys().hasAll(['schoolId', 'content', 'authorName', 'authorEmail', 'authorUid', 'createdAt'])
+        && data.keys().hasOnly(['schoolId', 'content', 'authorName', 'authorEmail', 'authorUid', 'createdAt'])
+        && isValidId(data.schoolId)
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 2000
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
+        && data.authorEmail is string && data.authorEmail.size() >= 1 && data.authorEmail.size() <= 128
+        && data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+        'entityType', 'entityId', 'entityName', 'schoolId', 'action',
+        'summary', 'changes', 'actorUid', 'actorName', 'actorEmail', 'createdAt'
+      ])
+        && data.keys().hasOnly([
+        'entityType', 'entityId', 'entityName', 'schoolId', 'action',
+        'summary', 'changes', 'actorUid', 'actorName', 'actorEmail', 'createdAt'
+      ])
+        && data.entityType in ['school', 'outreach', 'note', 'member', 'import']
+        && data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128
+        && data.entityName is string && data.entityName.size() >= 1 && data.entityName.size() <= 200
+        && data.schoolId is string && data.schoolId.size() <= 128
+        && data.action in [
+          'created', 'updated', 'deleted', 'checked_website',
+          'logged_email', 'reply_updated', 'imported',
+          'member_added', 'member_updated', 'member_removed'
+        ]
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500
+        && data.changes is list && data.changes.size() <= 30
+        && (data.changes.size() == 0 || (data.changes[0] is string && data.changes[0].size() <= 240))
+        && data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && data.actorEmail is string && data.actorEmail.size() >= 1 && data.actorEmail.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    // 4. Collection Rules
+    match /members/{memberEmail} {
+      allow get: if isValidEmailDocId(memberEmail) && (
+        isApprovedMember() || (isVerified() && userEmailLower() == memberEmail)
+      );
+      allow list: if isApprovedMember() && resource.data.email is string;
+
+      allow create: if isAdmin()
+        && isValidEmailDocId(memberEmail)
+        && isValidMember(incoming(), memberEmail)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidEmailDocId(memberEmail)
+        && isValidMember(incoming(), memberEmail)
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'active', 'uid', 'updatedAt'])) ||
+          (isApprovedMember() && userEmailLower() == memberEmail
+            && incoming().role == existing().role
+            && incoming().active == existing().active
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'uid', 'updatedAt']))
+        );
+
+      allow delete: if isAdmin() && isValidEmailDocId(memberEmail);
+    }
+
+    match /schools/{schoolId} {
+      allow get: if isApprovedMember() && isValidId(schoolId);
+      allow list: if isApprovedMember() && resource.data.name is string;
+
+      allow create: if isApprovedMember()
+        && isValidId(schoolId)
+        && isValidSchool(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isApprovedMember()
+        && isValidId(schoolId)
+        && isValidSchool(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdByEmail == existing().createdByEmail
+        && incoming().createdByName == existing().createdByName
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'country', 'websiteLink', 'coursePageLink', 'part147ApprovalNumber',
+            'categories', 'categoriesNote', 'basicTrainingOffered', 'duration', 'language',
+            'fees', 'internationalStudents', 'admissionsEmail', 'partnershipContact', 'phone',
+            'priority', 'civilianCheck', 'verificationStatus', 'sourceLink',
+            'lastCheckedDate', 'checkedBy', 'checkedByEmail', 'owner', 'ownerEmail',
+            'updatedByUid', 'updatedByEmail', 'updatedByName', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isAdmin() && isValidId(schoolId);
+    }
+
+    match /outreach/{outreachId} {
+      allow get: if isApprovedMember() && isValidId(outreachId);
+      allow list: if isApprovedMember() && resource.data.schoolId is string;
+
+      allow create: if isApprovedMember()
+        && isValidId(outreachId)
+        && isValidOutreach(incoming())
+        && incoming().sentByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/schools/$(incoming().schoolId))
+        && get(/databases/$(database)/documents/schools/$(incoming().schoolId)).data.civilianCheck == 'Cleared'
+        && !(get(/databases/$(database)/documents/schools/$(incoming().schoolId)).data.priority in ['HOLD', 'EXISTING PARTNER']);
+
+      allow update: if isApprovedMember()
+        && isValidId(outreachId)
+        && isValidOutreach(incoming())
+        && incoming().schoolId == existing().schoolId
+        && incoming().sentByUid == existing().sentByUid
+        && incoming().sentByEmail == existing().sentByEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'owner', 'ownerEmail', 'followUpDate', 'replyReceived',
+            'replyDate', 'replySummary', 'meetingDate', 'nextAction',
+            'subject', 'sentTo', 'dateSent', 'schoolName', 'schoolCountry', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isAdmin() && isValidId(outreachId);
+    }
+
+    match /schoolNotes/{noteId} {
+      allow get: if isApprovedMember() && isValidId(noteId);
+      allow list: if isApprovedMember() && resource.data.schoolId is string;
+
+      allow create: if isApprovedMember()
+        && isValidId(noteId)
+        && isValidNote(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/schools/$(incoming().schoolId));
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(noteId);
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isApprovedMember() && isValidId(logId);
+      allow list: if isApprovedMember() && resource.data.entityType is string;
+
+      allow create: if isApprovedMember()
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(logId);
+    }
+  }
+}

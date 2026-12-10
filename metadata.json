@@ -1,0 +1,6 @@
+{
+  "name": "Aero Launch Outreach Tracker",
+  "description": "Shared team CRM and outreach tracker for aviation universities and Part-147 training schools.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

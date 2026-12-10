@@ -1,0 +1,245 @@
+{
+  "entities": {
+    "TeamMember": {
+      "title": "TeamMember",
+      "description": "Approved team member allowlist record for Aero Launch Outreach Tracker.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Admin", "Member"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "addedByEmail": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "displayName", "role", "active", "uid", "addedByEmail", "createdAt", "updatedAt"]
+    },
+    "School": {
+      "title": "School",
+      "description": "Aviation university or Part-147 training school shared across the team.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "country": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "websiteLink": { "type": "string", "maxLength": 500 },
+        "coursePageLink": { "type": "string", "maxLength": 500 },
+        "part147ApprovalNumber": { "type": "string", "maxLength": 120 },
+        "categories": { "type": "array", "description": "Up to 12 Part-147 categories." },
+        "categoriesNote": { "type": "string", "maxLength": 200 },
+        "basicTrainingOffered": { "type": "string", "enum": ["Yes", "No", "Unconfirmed"] },
+        "duration": { "type": "string", "maxLength": 120 },
+        "language": { "type": "string", "maxLength": 120 },
+        "fees": { "type": "string", "maxLength": 200 },
+        "internationalStudents": { "type": "string", "enum": ["Yes", "No", "Unconfirmed"] },
+        "admissionsEmail": { "type": "string", "maxLength": 200 },
+        "partnershipContact": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 80 },
+        "priority": { "type": "string", "enum": ["HIGH", "MEDIUM", "LOW", "HOLD", "EXISTING PARTNER"] },
+        "civilianCheck": { "type": "string", "enum": ["Pending", "Cleared", "Excluded"] },
+        "verificationStatus": { "type": "string", "enum": ["Unconfirmed", "Needs Review", "Verified"] },
+        "sourceLink": { "type": "string", "maxLength": 500 },
+        "lastCheckedDate": { "type": "string", "maxLength": 40 },
+        "checkedBy": { "type": "string", "maxLength": 120 },
+        "checkedByEmail": { "type": "string", "maxLength": 128 },
+        "owner": { "type": "string", "maxLength": 120 },
+        "ownerEmail": { "type": "string", "maxLength": 128 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByEmail": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedByEmail": { "type": "string", "maxLength": 128 },
+        "updatedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "country",
+        "websiteLink",
+        "coursePageLink",
+        "part147ApprovalNumber",
+        "categories",
+        "categoriesNote",
+        "basicTrainingOffered",
+        "duration",
+        "language",
+        "fees",
+        "internationalStudents",
+        "admissionsEmail",
+        "partnershipContact",
+        "phone",
+        "priority",
+        "civilianCheck",
+        "verificationStatus",
+        "sourceLink",
+        "lastCheckedDate",
+        "checkedBy",
+        "checkedByEmail",
+        "owner",
+        "ownerEmail",
+        "createdByUid",
+        "createdByEmail",
+        "createdByName",
+        "updatedByUid",
+        "updatedByEmail",
+        "updatedByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OutreachRecord": {
+      "title": "OutreachRecord",
+      "description": "Shared team outreach email log linked to a school.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "schoolCountry": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "owner": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "ownerEmail": { "type": "string", "maxLength": 128 },
+        "sentBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "sentByEmail": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sentByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dateSent": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "sentTo": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "followUpDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "replyReceived": { "type": "string", "enum": ["Yes", "No"] },
+        "replyDate": { "type": "string", "maxLength": 10 },
+        "replySummary": { "type": "string", "maxLength": 2000 },
+        "meetingDate": { "type": "string", "maxLength": 10 },
+        "nextAction": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "schoolId",
+        "schoolName",
+        "schoolCountry",
+        "owner",
+        "ownerEmail",
+        "sentBy",
+        "sentByEmail",
+        "sentByUid",
+        "dateSent",
+        "sentTo",
+        "subject",
+        "followUpDate",
+        "replyReceived",
+        "replyDate",
+        "replySummary",
+        "meetingDate",
+        "nextAction",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SchoolNote": {
+      "title": "SchoolNote",
+      "description": "Shared team note attached to a school.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "authorEmail": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "content", "authorName", "authorEmail", "authorUid", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable team change history record.",
+      "type": "object",
+      "properties": {
+        "entityType": { "type": "string", "enum": ["school", "outreach", "note", "member", "import"] },
+        "entityId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "entityName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "schoolId": { "type": "string", "maxLength": 128 },
+        "action": {
+          "type": "string",
+          "enum": [
+            "created",
+            "updated",
+            "deleted",
+            "checked_website",
+            "logged_email",
+            "reply_updated",
+            "imported",
+            "member_added",
+            "member_updated",
+            "member_removed"
+          ]
+        },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "changes": { "type": "array", "description": "Up to 30 field diff strings." },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorEmail": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "entityType",
+        "entityId",
+        "entityName",
+        "schoolId",
+        "action",
+        "summary",
+        "changes",
+        "actorUid",
+        "actorName",
+        "actorEmail",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/members/{memberEmail}": {
+      "schema": { "$ref": "#/entities/TeamMember" },
+      "description": "Approved team members keyed by lowercase email."
+    },
+    "/schools/{schoolId}": {
+      "schema": { "$ref": "#/entities/School" },
+      "description": "Shared aviation universities and Part-147 training schools."
+    },
+    "/outreach/{outreachId}": {
+      "schema": { "$ref": "#/entities/OutreachRecord" },
+      "description": "Shared outreach email logs linked to schools."
+    },
+    "/schoolNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/SchoolNote" },
+      "description": "Shared notes attached to schools."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only team change history records."
+    }
+  }
+}
